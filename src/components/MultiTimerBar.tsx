@@ -1,6 +1,7 @@
 import { Check, Pause, Pencil, Play, Plus, Timer, X } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { formatCountdown, type KitchenTimer } from '../domain/timers.ts';
+import { CustomTimerForm } from './CustomTimerForm.tsx';
 
 interface MultiTimerBarProps {
   timers: KitchenTimer[];
@@ -26,10 +27,30 @@ export function MultiTimerBar({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [nameDraft, setNameDraft] = useState('');
   const [addingCustom, setAddingCustom] = useState(false);
-  const [customName, setCustomName] = useState('');
-  const [customMinutes, setCustomMinutes] = useState('5');
+  const barRef = useRef<HTMLDivElement>(null);
 
-  if (timers.length === 0 && !showAddButton) {
+  const isVisible = timers.length > 0 || showAddButton;
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (!isVisible || !barRef.current) {
+      root.style.setProperty('--timer-bar-height', '0px');
+      return;
+    }
+    const el = barRef.current;
+    const updateHeight = () => {
+      root.style.setProperty('--timer-bar-height', `${el.offsetHeight}px`);
+    };
+    updateHeight();
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver(updateHeight);
+      observer.observe(el);
+      return () => observer.disconnect();
+    }
+    return undefined;
+  }, [isVisible, timers.length, addingCustom]);
+
+  if (!isVisible) {
     return null;
   }
 
@@ -46,83 +67,62 @@ export function MultiTimerBar({
     setEditingId(null);
   };
 
-  const handleCreateCustom = (e: React.FormEvent) => {
-    e.preventDefault();
-    const mins = Number(customMinutes);
-    if (!Number.isFinite(mins) || mins <= 0) return;
-    const label = customName.trim() || `Timer (${mins}m)`;
-    onCreateCustom(label, Math.round(mins * 60));
-    setCustomName('');
-    setCustomMinutes('5');
-    setAddingCustom(false);
-  };
-
   const bottomClass = offsetForMobileNav ? 'bottom-16 md:bottom-0' : 'bottom-0';
 
   return (
     <div
+      ref={barRef}
       className={`fixed inset-x-0 ${bottomClass} z-50 surface-canvas/95 backdrop-blur-md border-t border-[var(--border-hairline)]`}
       role="region"
       aria-label="Active timers"
     >
       <div className="max-w-[960px] mx-auto px-4 py-2.5 space-y-2">
         {addingCustom && (
-          <form
-            onSubmit={handleCreateCustom}
-            className="flex flex-wrap items-center gap-2 p-2.5 rounded-xl surface-subtle hairline-border"
-          >
-            <input
-              type="text"
-              value={customName}
-              onChange={(e) => setCustomName(e.target.value)}
-              placeholder="Timer name (e.g. Boil pasta)"
-              autoFocus
-              className="w-full sm:w-auto sm:flex-1 sm:min-w-[150px] h-8 px-2.5 rounded-lg surface-canvas hairline-border text-xs text-ink placeholder:text-muted focus:outline-none focus:border-[var(--ink-primary)]"
-            />
-            <div className="flex items-center gap-1.5">
-              <input
-                type="number"
-                min={0.5}
-                max={720}
-                step="any"
-                value={customMinutes}
-                onChange={(e) => setCustomMinutes(e.target.value)}
-                aria-label="Minutes"
-                className="w-16 h-8 px-2 rounded-lg surface-canvas hairline-border text-xs text-ink tabular-nums focus:outline-none focus:border-[var(--ink-primary)]"
-              />
-              <span className="text-xs text-muted">min</span>
-            </div>
-            <button type="submit" className="h-8 px-3 rounded-lg btn-primary text-xs font-medium">
-              Start
-            </button>
-            <button
-              type="button"
-              onClick={() => setAddingCustom(false)}
-              aria-label="Cancel new timer"
-              className="h-8 px-2 rounded-lg btn-secondary text-xs text-muted hover:text-ink"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </form>
+          <CustomTimerForm
+            variant="bar"
+            className="p-2.5 rounded-xl surface-subtle hairline-border"
+            onSubmit={(label, durationSeconds) => {
+              onCreateCustom(label, durationSeconds);
+              setAddingCustom(false);
+            }}
+            onCancel={() => setAddingCustom(false)}
+          />
         )}
 
-        <div className="flex items-center gap-2">
-          <div className="flex-1 min-w-0 flex items-center gap-2.5 overflow-x-auto no-scrollbar">
-            {timers.map((timer) => {
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 max-h-[30vh] overflow-y-auto">
+          {timers.map((timer) => {
             const isDone = timer.status === 'done';
             const isPaused = timer.status === 'paused';
             const isEditing = editingId === timer.id;
+            const elapsedPct = isDone
+              ? 100
+              : timer.totalSeconds > 0
+                ? Math.min(
+                    100,
+                    Math.max(0, ((timer.totalSeconds - timer.remainingSeconds) / timer.totalSeconds) * 100)
+                  )
+                : 0;
 
             return (
               <div
                 key={timer.id}
-                className={`shrink-0 flex items-center gap-3 px-3 py-2 rounded-xl border transition-colors ${
+                className={`relative overflow-hidden w-full sm:w-auto flex items-center justify-between gap-3 px-3 py-2 rounded-xl border transition-colors ${
                   isDone
                     ? 'bg-emerald-50/90 border-emerald-300 dark:bg-emerald-950/50 dark:border-emerald-700'
                     : 'surface-subtle border-[var(--border-hairline)]'
                 }`}
               >
-                <div className="min-w-[110px] max-w-[180px]">
+                <div
+                  aria-hidden="true"
+                  className={`absolute inset-y-0 left-0 transition-[width] duration-700 ease-linear pointer-events-none ${
+                    isDone
+                      ? 'bg-emerald-200/50 dark:bg-emerald-800/35'
+                      : 'bg-emerald-100/80 dark:bg-emerald-900/35'
+                  }`}
+                  style={{ width: `${elapsedPct}%` }}
+                />
+
+                <div className="relative z-10 min-w-0 flex-1 sm:min-w-[110px] sm:max-w-[180px]">
                   {isEditing ? (
                     <input
                       type="text"
@@ -177,7 +177,7 @@ export function MultiTimerBar({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1 shrink-0">
+                <div className="relative z-10 flex items-center gap-1 shrink-0">
                   {!isDone && (
                     <>
                       <button
@@ -219,13 +219,12 @@ export function MultiTimerBar({
               </div>
             );
           })}
-          </div>
 
           {showAddButton && !addingCustom && (
             <button
               type="button"
               onClick={() => setAddingCustom(true)}
-              className="shrink-0 h-11 px-3 rounded-xl btn-secondary text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap"
+              className="w-full sm:w-auto shrink-0 h-9 sm:h-11 px-3 rounded-xl btn-secondary text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
             >
               <Plus className="w-3.5 h-3.5 shrink-0" />
               <Timer className="w-3.5 h-3.5 text-muted shrink-0" />

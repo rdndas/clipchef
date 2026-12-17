@@ -13,6 +13,7 @@ import { useEffect, useRef, useState } from 'react';
 import { parseStepSegments, scaleIngredientLine } from '../domain/scaler.ts';
 import { deriveTimerName } from '../domain/timers.ts';
 import type { VaultRecipeRecord } from '../domain/types.ts';
+import { CustomTimerForm } from './CustomTimerForm.tsx';
 import { useWakeLock } from '../domain/wakeLock.ts';
 
 interface CookModeViewProps {
@@ -47,8 +48,6 @@ export function CookModeView({
   const [wakeLockEnabled, setWakeLockEnabled] = useState(true);
   const [finishing, setFinishing] = useState(false);
   const [addingTimer, setAddingTimer] = useState(false);
-  const [customTimerName, setCustomTimerName] = useState('');
-  const [customTimerMins, setCustomTimerMins] = useState('5');
   const touchStartX = useRef<number | null>(null);
   const touchStartY = useRef<number | null>(null);
 
@@ -105,17 +104,6 @@ export function CookModeView({
       }
     }
     onExit();
-  };
-
-  const handleCreateCustomTimer = (e: React.FormEvent) => {
-    e.preventDefault();
-    const mins = Number(customTimerMins);
-    if (!Number.isFinite(mins) || mins <= 0) return;
-    const label = customTimerName.trim() || `Timer (${mins}m)`;
-    onStartTimer(Math.round(mins * 60), label, stepIndex + 1);
-    setCustomTimerName('');
-    setCustomTimerMins('5');
-    setAddingTimer(false);
   };
 
   const segments = parseStepSegments(currentStep, recipe.servings, targetServings);
@@ -190,43 +178,15 @@ export function CookModeView({
         </div>
 
         {addingTimer && (
-          <form
-            onSubmit={handleCreateCustomTimer}
-            className="max-w-[960px] mx-auto px-4 pb-2.5 flex flex-wrap items-center gap-2"
-          >
-            <input
-              type="text"
-              value={customTimerName}
-              onChange={(e) => setCustomTimerName(e.target.value)}
-              placeholder="Timer name (e.g. Boil pasta)"
-              autoFocus
-              className="w-full sm:w-auto sm:flex-1 sm:min-w-[150px] h-9 px-3 rounded-lg surface-subtle hairline-border text-xs text-ink placeholder:text-muted focus:outline-none focus:border-[var(--ink-primary)]"
-            />
-            <div className="flex items-center gap-1.5">
-              <input
-                type="number"
-                min={0.5}
-                max={720}
-                step="any"
-                value={customTimerMins}
-                onChange={(e) => setCustomTimerMins(e.target.value)}
-                aria-label="Minutes"
-                className="w-16 h-9 px-2 rounded-lg surface-subtle hairline-border text-xs text-ink tabular-nums focus:outline-none focus:border-[var(--ink-primary)]"
-              />
-              <span className="text-xs text-muted">min</span>
-            </div>
-            <button type="submit" className="h-9 px-3.5 rounded-lg btn-primary text-xs font-medium">
-              Start
-            </button>
-            <button
-              type="button"
-              onClick={() => setAddingTimer(false)}
-              aria-label="Cancel custom timer"
-              className="h-9 px-2.5 rounded-lg btn-secondary text-xs text-muted hover:text-ink"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </form>
+          <CustomTimerForm
+            variant="header"
+            className="max-w-[960px] mx-auto px-4 pb-2.5"
+            onSubmit={(label, durationSeconds) => {
+              onStartTimer(durationSeconds, label, stepIndex + 1);
+              setAddingTimer(false);
+            }}
+            onCancel={() => setAddingTimer(false)}
+          />
         )}
 
         <div className="h-0.5 w-full surface-subtle">
@@ -292,8 +252,11 @@ export function CookModeView({
       {/* Bottom Controls */}
       <footer
         className={`shrink-0 border-t border-[var(--border-hairline)] surface-canvas ${
-          hasActiveTimers ? 'pb-24' : 'pb-2'
+          hasActiveTimers ? '' : 'pb-2'
         }`}
+        style={
+          hasActiveTimers ? { paddingBottom: 'var(--timer-bar-height, 6rem)' } : undefined
+        }
       >
         <div className="max-w-[960px] mx-auto px-4 py-3 flex items-center justify-between gap-3">
           <button
@@ -333,7 +296,7 @@ export function CookModeView({
               {recipe.status !== 'cooked' && !mutationsDisabled
                 ? finishing
                   ? 'Saving...'
-                  : 'Finish & Mark as Cooked'
+                  : 'Mark Cooked'
                 : 'Done Cooking'}
             </button>
           ) : (
