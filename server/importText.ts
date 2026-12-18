@@ -1,5 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
 import { Hono } from 'hono';
+import { requireImportAuth } from './auth.js';
 import {
   type GeminiParsedRecipe,
   TEXT_RESPONSE_SCHEMA,
@@ -8,10 +9,13 @@ import {
   normalizeGeminiRecipeOutput,
   resolveGeminiApiKey
 } from './geminiRecipe.js';
+import { createRateLimiter, sanitizeSourceUrl } from './security.js';
 
 export const importTextRoutes = new Hono();
 
-importTextRoutes.post('/text', async (c) => {
+const textRateLimit = createRateLimiter({ windowMs: 15 * 60_000, maxRequests: 30 });
+
+importTextRoutes.post('/text', requireImportAuth, textRateLimit, async (c) => {
   let body: { text?: unknown; sourceUrl?: unknown; language?: unknown };
   try {
     body = await c.req.json();
@@ -32,7 +36,7 @@ importTextRoutes.post('/text', async (c) => {
     return c.json({ error: 'GEMINI_NOT_CONFIGURED', fallback: true }, 503);
   }
 
-  const sourceUrl = typeof body.sourceUrl === 'string' ? body.sourceUrl.trim() : '';
+  const sourceUrl = sanitizeSourceUrl(typeof body.sourceUrl === 'string' ? body.sourceUrl : '');
   const language =
     typeof body.language === 'string' && body.language.trim() ? body.language.trim() : 'en';
   const model = getTextModel();

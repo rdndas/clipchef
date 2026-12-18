@@ -1,8 +1,8 @@
 import { Clock, Search, Star, X } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ImportJob, RecipeStatus, VaultRecipeRecord } from '../domain/types.ts';
 import { ImportJobBanner } from './ImportJobBanner.tsx';
-import { PlatformIcon, StatusPill } from './PlatformIcon.tsx';
+import { PLATFORM_LABELS, PlatformIcon, StatusPill } from './PlatformIcon.tsx';
 
 export type LibraryFilter = 'all' | RecipeStatus | 'favorites';
 
@@ -33,6 +33,26 @@ export function LibraryView({
 }: LibraryViewProps) {
   const [query, setQuery] = useState('');
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.key === '/' &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        !(e.target instanceof HTMLInputElement) &&
+        !(e.target instanceof HTMLTextAreaElement) &&
+        !(e.target instanceof HTMLSelectElement)
+      ) {
+        e.preventDefault();
+        searchRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const draftCount = useMemo(
     () => recipes.filter((r) => r.recipe.status === 'draft').length,
@@ -101,19 +121,28 @@ export function LibraryView({
       <div className="relative">
         <Search className="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
         <input
+          ref={searchRef}
           type="search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Search recipes by title or ingredient..."
           aria-label="Search recipes by title or ingredient"
-          className="w-full h-11 pl-10 pr-10 rounded-lg surface-canvas hairline-border text-sm text-ink placeholder:text-muted focus:outline-none focus:border-[var(--ink-primary)] transition-colors"
+          className="w-full h-11 pl-10 pr-12 rounded-xl surface-card border border-[var(--border-control)] text-sm text-ink placeholder:text-muted focus:border-[var(--accent-primary)] transition-colors"
         />
+        {!query && (
+          <kbd
+            aria-hidden="true"
+            className="hidden sm:inline-flex items-center justify-center h-6 px-1.5 rounded border border-[var(--border-hairline)] surface-subtle text-[11px] font-medium text-muted absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none"
+          >
+            /
+          </kbd>
+        )}
         {query && (
           <button
             type="button"
             onClick={() => setQuery('')}
             aria-label="Clear search"
-            className="absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded text-muted hover:text-ink"
+            className="absolute right-1.5 top-1/2 -translate-y-1/2 w-9 h-9 flex items-center justify-center rounded-lg text-muted hover:text-ink"
           >
             <X className="w-4 h-4" />
           </button>
@@ -121,57 +150,81 @@ export function LibraryView({
       </div>
 
       {/* Filter Chips */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
-        {filterChips.map((chip) => {
-          const active = activeFilter === chip.id;
-          return (
-            <button
-              key={chip.id}
-              type="button"
-              onClick={() => onFilterChange(chip.id)}
-              className={`h-8 px-3.5 rounded-full text-xs font-medium whitespace-nowrap transition-all ${
-                active
-                  ? 'btn-primary'
-                  : 'surface-canvas hairline-border text-muted hover-pill-glow'
-              }`}
-            >
-              {chip.label}
-            </button>
-          );
-        })}
+      <div className="space-y-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          {filterChips.map((chip) => {
+            const active = activeFilter === chip.id;
+            return (
+              <button
+                key={chip.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => onFilterChange(chip.id)}
+                className={`min-h-[40px] sm:min-h-[36px] px-3.5 rounded-full text-xs font-medium whitespace-nowrap transition-all ${
+                  active
+                    ? 'btn-primary'
+                    : 'surface-card border border-[var(--border-hairline)] text-muted hover-pill-glow'
+                }`}
+              >
+                {chip.label}
+              </button>
+            );
+          })}
+        </div>
 
-        {allTags.length > 0 && <span className="h-4 w-px bg-[var(--border-hairline)] shrink-0 mx-1" />}
-
-        {allTags.map((tag) => {
-          const active = selectedTag === tag;
-          return (
-            <button
-              key={tag}
-              type="button"
-              onClick={() => setSelectedTag(active ? null : tag)}
-              className={`h-8 px-3 rounded-full text-xs font-medium whitespace-nowrap transition-all ${
-                active
-                  ? 'btn-primary'
-                  : 'surface-subtle hairline-border text-muted hover-pill-glow'
-              }`}
-            >
-              #{tag}
-            </button>
-          );
-        })}
+        {allTags.length > 0 && (
+          <div
+            className="flex flex-nowrap overflow-x-auto items-center gap-1.5 pb-1 -mx-1 px-1"
+            aria-label="Filter by tag"
+          >
+            {allTags.map((tag) => {
+              const active = selectedTag === tag;
+              return (
+                <button
+                  key={tag}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setSelectedTag(active ? null : tag)}
+                  className={`min-h-[36px] shrink-0 px-3 rounded-full text-xs font-medium whitespace-nowrap transition-all ${
+                    active
+                      ? 'btn-primary'
+                      : 'surface-subtle border border-[var(--border-hairline)] text-muted hover-pill-glow'
+                  }`}
+                >
+                  #{tag}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Recipe Grid */}
       {filtered.length === 0 ? (
-        <div className="hairline-border rounded-2xl surface-subtle p-10 text-center">
-          <p className="font-heading text-base font-semibold text-ink mb-1">
-            No recipes match your view
-          </p>
-          <p className="text-sm text-muted">
-            {query || selectedTag
-              ? 'Try clearing your search or tag filter.'
-              : 'Tap + Add to create your first Recipe in the Vault.'}
-          </p>
+        <div className="hairline-border rounded-2xl surface-card p-10 text-center space-y-3">
+          <div>
+            <p className="font-heading text-base font-semibold text-ink mb-1">
+              No recipes found
+            </p>
+            <p className="text-sm text-muted">
+              {query || selectedTag || activeFilter !== 'all'
+                ? 'No recipes match your current search or filters.'
+                : 'Tap Add Recipe to save your first recipe.'}
+            </p>
+          </div>
+          {(query || selectedTag || activeFilter !== 'all') && (
+            <button
+              type="button"
+              onClick={() => {
+                setQuery('');
+                setSelectedTag(null);
+                onFilterChange('all');
+              }}
+              className="h-10 px-4 rounded-xl btn-secondary text-xs font-medium inline-flex items-center justify-center"
+            >
+              Clear filters
+            </button>
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -180,62 +233,41 @@ export function LibraryView({
             return (
               <article
                 key={rec.id}
-                onClick={() => onSelectRecipe(rec.id)}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    onSelectRecipe(rec.id);
-                  }
-                }}
-                className={`group hairline-border rounded-2xl surface-canvas p-4 hover:bg-[var(--bg-subtle)] transition-all cursor-pointer flex flex-col justify-between gap-3 ${
-                  rec.recipe.favorite ? 'glow-favorite' : ''
+                className={`group relative hairline-border rounded-2xl surface-card hover:bg-[var(--bg-subtle)] transition-colors ${
+                  rec.recipe.favorite ? 'card-favorite' : ''
                 }`}
               >
-                <div className="flex items-start justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={() => onSelectRecipe(rec.id)}
+                  className="w-full h-full text-left p-4 pr-14 rounded-2xl flex flex-col justify-between gap-3"
+                >
                   <div className="min-w-0">
-                    <h3 className="font-heading text-[18px] leading-[24px] font-semibold tracking-[-0.01em] text-ink truncate">
+                    <h3 className="font-heading text-[18px] leading-[24px] font-semibold tracking-[-0.01em] text-ink line-clamp-2">
                       {rec.recipe.title}
                     </h3>
-                    <div className="mt-1.5 flex items-center gap-2.5 text-xs text-muted tabular-nums">
+                    <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted tabular-nums">
                       <span className="inline-flex items-center gap-1">
                         <PlatformIcon platform={rec.recipe.source_platform} />
-                        <span className="capitalize">{rec.recipe.source_platform}</span>
+                        <span>{PLATFORM_LABELS[rec.recipe.source_platform]}</span>
                       </span>
                       {totalMin > 0 && (
                         <>
-                          <span>•</span>
+                          <span aria-hidden="true">•</span>
                           <span className="inline-flex items-center gap-1">
                             <Clock className="w-3.5 h-3.5" />
                             {totalMin} min
                           </span>
                         </>
                       )}
-                      <span>•</span>
-                      <span>{rec.recipe.servings} serv</span>
+                      <span aria-hidden="true">•</span>
+                      <span>
+                        {rec.recipe.servings} {rec.recipe.servings === 1 ? 'serving' : 'servings'}
+                      </span>
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onToggleFavorite(rec);
-                    }}
-                    aria-label={rec.recipe.favorite ? 'Remove from favorites' : 'Add to favorites'}
-                    className="p-1.5 rounded-lg text-muted hover:text-ink hover:bg-[var(--bg-subtle)] transition-colors shrink-0"
-                  >
-                    <Star
-                      className={`w-4 h-4 ${
-                        rec.recipe.favorite ? 'fill-amber-400 text-amber-400' : ''
-                      }`}
-                    />
-                  </button>
-                </div>
-
-                <div className="flex items-center justify-between gap-2 pt-1">
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
                     <StatusPill status={rec.recipe.status} />
                     {rec.recipe.tags.slice(0, 3).map((tag) => (
                       <span
@@ -246,7 +278,24 @@ export function LibraryView({
                       </span>
                     ))}
                   </div>
-                </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onToggleFavorite(rec)}
+                  aria-label={rec.recipe.favorite ? 'Remove from favorites' : 'Add to favorites'}
+                  aria-pressed={rec.recipe.favorite}
+                  className="absolute top-2 right-2 w-11 h-11 flex items-center justify-center rounded-xl text-muted hover:text-ink hover:bg-[var(--bg-subtle)] transition-colors"
+                >
+                  <Star
+                    key={String(rec.recipe.favorite)}
+                    className={`w-4 h-4 ${
+                      rec.recipe.favorite
+                        ? 'fill-amber-400 text-amber-500 animate-pop-subtle'
+                        : ''
+                    }`}
+                  />
+                </button>
               </article>
             );
           })}

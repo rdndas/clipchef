@@ -1,5 +1,5 @@
 import { ArrowLeft, Code2, Info, Plus, Save, Trash2, X } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { serializeRecipeMarkdown } from '../domain/markdown.ts';
 import type {
   IngredientGroup,
@@ -79,6 +79,8 @@ export function RecipeEditorView({
   const [editedServings, setEditedServings] = useState(false);
   const [editedPrep, setEditedPrep] = useState(false);
   const [editedCook, setEditedCook] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
 
   const missingSummaryParts = useMemo(() => {
     if (!conversionMeta) return [];
@@ -144,7 +146,13 @@ export function RecipeEditorView({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) {
-      setError('Please enter a Recipe title.');
+      setError('Please enter a recipe title.');
+      return;
+    }
+    const hasIngredient = ingredientGroups.some((g) => g.items.some((i) => i.trim().length > 0));
+    const hasStep = steps.some((s) => s.trim().length > 0);
+    if (!hasIngredient && !hasStep) {
+      setError('Add at least one ingredient or cooking step before saving.');
       return;
     }
     setError(null);
@@ -152,32 +160,74 @@ export function RecipeEditorView({
     try {
       await onSave(draftRecipe);
     } catch (err) {
-      setError((err as Error).message || 'Failed to save Recipe.');
+      setError((err as Error).message || 'Failed to save recipe.');
       setSaving(false);
     }
   };
 
+  const isDirty =
+    title !== initial.title ||
+    sourceUrl !== initial.source_url ||
+    sourcePlatform !== initial.source_platform ||
+    servings !== initial.servings ||
+    prepTime !== initial.prep_time_min ||
+    cookTime !== initial.cook_time_min ||
+    status !== initial.status ||
+    favorite !== initial.favorite ||
+    tagsInput !== initial.tags.join(', ') ||
+    personalNotes !== initial.personalNotes ||
+    JSON.stringify(ingredientGroups) !==
+      JSON.stringify(
+        initial.ingredientGroups.length > 0 ? initial.ingredientGroups : [{ name: '', items: [''] }]
+      ) ||
+    JSON.stringify(steps) !== JSON.stringify(initial.steps.length > 0 ? initial.steps : ['']);
+
+  useEffect(() => {
+    if (!isDirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [isDirty]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        const form = document.getElementById('recipe-editor-form') as HTMLFormElement | null;
+        form?.requestSubmit();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const handleCancelClick = () => {
+    if (isDirty && !confirmDiscard) {
+      setConfirmDiscard(true);
+      window.setTimeout(() => setConfirmDiscard(false), 4000);
+      return;
+    }
+    onCancel();
+  };
+
   return (
-    <form onSubmit={handleSubmit} className="space-y-6 pb-10">
-      <div className="flex items-center justify-between gap-3">
+    <form id="recipe-editor-form" onSubmit={handleSubmit} className="space-y-6 pb-10">
+      <div className="sticky top-14 z-20 bg-[var(--bg-canvas)]/95 backdrop-blur-sm py-3 -mx-1 px-1 border-b border-[var(--border-hairline)] flex items-center justify-between gap-3">
         <button
           type="button"
-          onClick={onCancel}
-          className="inline-flex items-center gap-1.5 text-sm font-medium text-muted hover:text-ink"
+          onClick={handleCancelClick}
+          className={`inline-flex items-center gap-1.5 text-sm font-medium ${
+            confirmDiscard ? 'text-amber-600 dark:text-amber-400' : 'text-muted hover:text-ink'
+          }`}
         >
           <ArrowLeft className="w-4 h-4" />
-          Cancel
+          {confirmDiscard ? 'Discard changes?' : 'Cancel'}
         </button>
 
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setShowMarkdown((v) => !v)}
-            className="h-9 px-3 rounded-lg btn-secondary text-xs font-medium inline-flex items-center gap-1.5"
-          >
-            <Code2 className="w-3.5 h-3.5" />
-            {showMarkdown ? 'Hide .md' : 'Preview .md'}
-          </button>
           <button
             type="submit"
             disabled={saving}
@@ -194,14 +244,11 @@ export function RecipeEditorView({
           <div className="flex items-start gap-2.5 min-w-0">
             <Info className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
             <div className="space-y-1 text-xs">
-              <p className="font-medium text-ink">
-                Converted from pasted text (
-                {conversionMeta.engine === 'gemini' ? 'Gemini AI' : 'Local parser'})
-              </p>
+              <p className="font-medium text-ink">Converted from pasted text</p>
               <p className="text-muted leading-relaxed">
                 {missingSummaryParts.length > 0
-                  ? `${missingSummaryParts.join(' · ')}. You can save as-is or optionally fill them in below.`
-                  : 'Review the converted fields below and save when ready.'}
+                  ? `${missingSummaryParts.join('. ')}. You can save now or fill them in below.`
+                  : 'Check the fields below and save when ready.'}
               </p>
             </div>
           </div>
@@ -222,33 +269,33 @@ export function RecipeEditorView({
         </div>
       )}
 
-      {showMarkdown && (
-        <pre className="hairline-border rounded-2xl surface-subtle p-4 text-xs text-ink overflow-x-auto font-mono leading-relaxed">
-          {serializeRecipeMarkdown(draftRecipe)}
-        </pre>
-      )}
-
       {/* Core Metadata */}
-      <section className="hairline-border rounded-2xl surface-canvas p-5 space-y-4">
+      <section className="hairline-border rounded-2xl surface-card p-5 space-y-4">
         <h2 className="font-heading text-lg font-semibold text-ink">
           {existingRecord ? 'Edit Recipe' : 'New Recipe'}
         </h2>
 
         <div className="space-y-1.5">
-          <label className="block text-xs font-medium text-muted">Title</label>
+          <label htmlFor="editor-title" className="block text-xs font-medium text-muted">
+            Title
+          </label>
           <input
+            id="editor-title"
             type="text"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             placeholder="e.g. Garlic Butter Paneer Tikka"
-            className="w-full h-11 px-3 rounded-lg surface-canvas hairline-border text-sm text-ink focus:outline-none focus:border-[var(--ink-primary)]"
+            className="w-full h-11 px-3 rounded-lg surface-canvas border border-[var(--border-control)] text-sm text-ink focus:border-[var(--accent-primary)]"
           />
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div className="sm:col-span-2 space-y-1.5">
-            <label className="block text-xs font-medium text-muted">Source URL (optional)</label>
+            <label htmlFor="editor-source-url" className="block text-xs font-medium text-muted">
+              Source URL (optional)
+            </label>
             <input
+              id="editor-source-url"
               type="url"
               value={sourceUrl}
               onChange={(e) => {
@@ -259,11 +306,11 @@ export function RecipeEditorView({
                 }
               }}
               placeholder="https://www.youtube.com/watch?v=..."
-              className="w-full h-11 px-3 rounded-lg surface-canvas hairline-border text-sm text-ink focus:outline-none focus:border-[var(--ink-primary)]"
+              className="w-full h-11 px-3 rounded-lg surface-canvas border border-[var(--border-control)] text-sm text-ink focus:border-[var(--accent-primary)]"
             />
             {duplicateMatch && (
               <p className="text-xs text-amber-600 dark:text-amber-400">
-                A Recipe with this link already exists:{' '}
+                A recipe with this link already exists:{' '}
                 <button
                   type="button"
                   onClick={() => onOpenDuplicate(duplicateMatch.id)}
@@ -276,11 +323,14 @@ export function RecipeEditorView({
           </div>
 
           <div className="space-y-1.5">
-            <label className="block text-xs font-medium text-muted">Platform</label>
+            <label htmlFor="editor-platform" className="block text-xs font-medium text-muted">
+              Platform
+            </label>
             <select
+              id="editor-platform"
               value={sourcePlatform}
               onChange={(e) => setSourcePlatform(e.target.value as SourcePlatform)}
-              className="w-full h-11 px-3 rounded-lg surface-canvas hairline-border text-sm text-ink focus:outline-none focus:border-[var(--ink-primary)]"
+              className="w-full py-2.5 px-3 rounded-lg surface-canvas border border-[var(--border-control)] text-sm text-ink leading-5"
             >
               <option value="upload">Manual / Upload</option>
               <option value="paste">Pasted Text</option>
@@ -292,7 +342,10 @@ export function RecipeEditorView({
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           <div className="space-y-1.5">
-            <label className="flex items-center justify-between text-xs font-medium text-muted">
+            <label
+              htmlFor="editor-servings"
+              className="flex items-center justify-between text-xs font-medium text-muted"
+            >
               <span>Base Servings</span>
               {highlightServings && (
                 <span className="text-[10px] font-medium text-amber-600 dark:text-amber-400">
@@ -301,6 +354,7 @@ export function RecipeEditorView({
               )}
             </label>
             <input
+              id="editor-servings"
               type="number"
               min={1}
               value={servings}
@@ -308,13 +362,16 @@ export function RecipeEditorView({
                 setServings(Number(e.target.value));
                 setEditedServings(true);
               }}
-              className={`w-full h-11 px-3 rounded-lg surface-canvas hairline-border text-sm text-ink tabular-nums ${
-                highlightServings ? 'border-amber-400 dark:border-amber-600' : ''
+              className={`w-full h-11 px-3 rounded-lg surface-canvas border text-sm text-ink tabular-nums ${
+                highlightServings ? 'border-amber-400 dark:border-amber-600' : 'border-[var(--border-control)]'
               }`}
             />
           </div>
           <div className="space-y-1.5">
-            <label className="flex items-center justify-between text-xs font-medium text-muted">
+            <label
+              htmlFor="editor-prep-time"
+              className="flex items-center justify-between text-xs font-medium text-muted"
+            >
               <span>Prep (min)</span>
               {highlightPrep && (
                 <span className="text-[10px] font-medium text-amber-600 dark:text-amber-400">
@@ -323,6 +380,7 @@ export function RecipeEditorView({
               )}
             </label>
             <input
+              id="editor-prep-time"
               type="number"
               min={0}
               value={prepTime}
@@ -330,13 +388,16 @@ export function RecipeEditorView({
                 setPrepTime(Number(e.target.value));
                 setEditedPrep(true);
               }}
-              className={`w-full h-11 px-3 rounded-lg surface-canvas hairline-border text-sm text-ink tabular-nums ${
-                highlightPrep ? 'border-amber-400 dark:border-amber-600' : ''
+              className={`w-full h-11 px-3 rounded-lg surface-canvas border text-sm text-ink tabular-nums ${
+                highlightPrep ? 'border-amber-400 dark:border-amber-600' : 'border-[var(--border-control)]'
               }`}
             />
           </div>
           <div className="space-y-1.5">
-            <label className="flex items-center justify-between text-xs font-medium text-muted">
+            <label
+              htmlFor="editor-cook-time"
+              className="flex items-center justify-between text-xs font-medium text-muted"
+            >
               <span>Cook (min)</span>
               {highlightCook && (
                 <span className="text-[10px] font-medium text-amber-600 dark:text-amber-400">
@@ -345,6 +406,7 @@ export function RecipeEditorView({
               )}
             </label>
             <input
+              id="editor-cook-time"
               type="number"
               min={0}
               value={cookTime}
@@ -352,17 +414,20 @@ export function RecipeEditorView({
                 setCookTime(Number(e.target.value));
                 setEditedCook(true);
               }}
-              className={`w-full h-11 px-3 rounded-lg surface-canvas hairline-border text-sm text-ink tabular-nums ${
-                highlightCook ? 'border-amber-400 dark:border-amber-600' : ''
+              className={`w-full h-11 px-3 rounded-lg surface-canvas border text-sm text-ink tabular-nums ${
+                highlightCook ? 'border-amber-400 dark:border-amber-600' : 'border-[var(--border-control)]'
               }`}
             />
           </div>
           <div className="space-y-1.5">
-            <label className="block text-xs font-medium text-muted">Status</label>
+            <label htmlFor="editor-status" className="block text-xs font-medium text-muted">
+              Status
+            </label>
             <select
+              id="editor-status"
               value={status}
               onChange={(e) => setStatus(e.target.value as RecipeStatus)}
-              className="w-full h-11 px-3 rounded-lg surface-canvas hairline-border text-sm text-ink"
+              className="w-full py-2.5 px-3 rounded-lg surface-canvas border border-[var(--border-control)] text-sm text-ink leading-5"
             >
               <option value="draft">Draft</option>
               <option value="to_try">To Try</option>
@@ -373,21 +438,24 @@ export function RecipeEditorView({
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
           <div className="sm:col-span-2 space-y-1.5">
-            <label className="block text-xs font-medium text-muted">Tags (comma separated)</label>
+            <label htmlFor="editor-tags" className="block text-xs font-medium text-muted">
+              Tags (comma separated)
+            </label>
             <input
+              id="editor-tags"
               type="text"
               value={tagsInput}
               onChange={(e) => setTagsInput(e.target.value)}
               placeholder="indian, quick, vegetarian"
-              className="w-full h-11 px-3 rounded-lg surface-canvas hairline-border text-sm text-ink"
+              className="w-full h-11 px-3 rounded-lg surface-canvas border border-[var(--border-control)] text-sm text-ink"
             />
           </div>
-          <label className="h-11 px-3 rounded-lg surface-subtle hairline-border flex items-center gap-2.5 cursor-pointer text-sm text-ink">
+          <label className="h-11 px-3 rounded-lg surface-subtle border border-[var(--border-control)] flex items-center gap-2.5 cursor-pointer text-sm text-ink">
             <input
               type="checkbox"
               checked={favorite}
               onChange={(e) => setFavorite(e.target.checked)}
-              className="w-4 h-4 accent-[#18181B]"
+              className="w-4 h-4 accent-[var(--accent-primary)]"
             />
             Mark as Favorite
           </label>
@@ -395,7 +463,7 @@ export function RecipeEditorView({
       </section>
 
       {/* Ingredients */}
-      <section className="hairline-border rounded-2xl surface-canvas p-5 space-y-4">
+      <section className="hairline-border rounded-2xl surface-card p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="font-heading text-base font-semibold text-ink">Ingredients</h3>
@@ -486,7 +554,7 @@ export function RecipeEditorView({
                   next[gIdx] = { ...group, items: [...group.items, ''] };
                   setIngredientGroups(next);
                 }}
-                className="text-xs font-medium text-muted hover:text-ink inline-flex items-center gap-1"
+                className="h-9 px-3 rounded-lg btn-secondary text-xs font-medium inline-flex items-center gap-1"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Add Ingredient
@@ -497,13 +565,13 @@ export function RecipeEditorView({
       </section>
 
       {/* Steps */}
-      <section className="hairline-border rounded-2xl surface-canvas p-5 space-y-4">
+      <section className="hairline-border rounded-2xl surface-card p-5 space-y-4">
         <div className="flex items-center justify-between gap-2">
           <div>
             <h3 className="font-heading text-base font-semibold text-ink">Steps</h3>
             <p className="text-xs text-muted">
-              Wrap inline quantities (<code>`1.5 tbsp`</code>) and timers (<code>`6 min`</code>) in
-              backticks for automatic scaling.
+              Put amounts or times inside <code>` `</code> marks (like <code>`2 tbsp`</code> or{' '}
+              <code>`6 min`</code>) so they scale or start a timer.
             </p>
           </div>
           <button
@@ -523,7 +591,7 @@ export function RecipeEditorView({
                 {idx + 1}.
               </span>
               <textarea
-                rows={2}
+                rows={3}
                 value={step}
                 onChange={(e) => {
                   const next = [...steps];
@@ -531,7 +599,8 @@ export function RecipeEditorView({
                   setSteps(next);
                 }}
                 placeholder="Describe this step..."
-                className="flex-1 p-2.5 rounded-lg surface-canvas hairline-border text-sm text-ink resize-y"
+                style={{ fieldSizing: 'content' } as React.CSSProperties}
+                className="flex-1 min-h-[4.5rem] p-2.5 rounded-lg surface-canvas hairline-border text-sm text-ink resize-y"
               />
               <button
                 type="button"
@@ -549,28 +618,70 @@ export function RecipeEditorView({
       </section>
 
       {/* Personal Notes */}
-      <section className="hairline-border rounded-2xl surface-canvas p-5 space-y-2">
+      <section className="hairline-border rounded-2xl surface-card p-5 space-y-2">
         <h3 className="font-heading text-base font-semibold text-ink">Personal Notes</h3>
         <textarea
           rows={3}
           value={personalNotes}
           onChange={(e) => setPersonalNotes(e.target.value)}
           placeholder="Tweaks, substitutions, or serving reminders..."
-          className="w-full p-3 rounded-lg surface-canvas hairline-border text-sm text-ink resize-y"
+          className="w-full p-3 rounded-lg surface-canvas border border-[var(--border-control)] text-sm text-ink resize-y"
         />
       </section>
 
-      {existingRecord && onDelete && (
-        <div className="flex justify-end">
-          <button
-            type="button"
-            onClick={onDelete}
-            className="h-9 px-3.5 rounded-lg hairline-border text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 inline-flex items-center gap-1.5"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            Delete Recipe
-          </button>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <button
+          type="button"
+          onClick={() => setShowMarkdown((v) => !v)}
+          className="h-10 px-3 rounded-lg text-xs font-medium text-muted hover:text-ink inline-flex items-center gap-1.5"
+        >
+          <Code2 className="w-3.5 h-3.5" />
+          {showMarkdown ? 'Hide Markdown' : 'View Markdown'}
+        </button>
+
+        {existingRecord && onDelete && (
+          <div>
+            {confirmDelete ? (
+              <div className="w-full sm:w-auto p-3.5 rounded-xl surface-card border border-red-300 dark:border-red-800/70 flex flex-wrap items-center justify-between gap-3 animate-stage-fade">
+                <span className="text-xs font-medium text-ink">
+                  Delete &ldquo;{title.trim() || 'this recipe'}&rdquo;?
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDelete(false)}
+                    className="h-9 px-3 rounded-lg btn-secondary text-xs font-medium"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDelete()}
+                    className="h-9 px-3.5 rounded-lg bg-red-600 text-white hover:bg-red-700 text-xs font-medium inline-flex items-center gap-1.5"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Delete
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(true)}
+                className="h-10 px-3.5 rounded-lg border border-[var(--border-control)] text-xs font-medium inline-flex items-center gap-1.5 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Delete Recipe
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {showMarkdown && (
+        <pre className="hairline-border rounded-2xl surface-subtle p-4 text-xs text-ink whitespace-pre-wrap break-words font-mono leading-relaxed animate-stage-fade">
+          {serializeRecipeMarkdown(draftRecipe)}
+        </pre>
       )}
     </form>
   );

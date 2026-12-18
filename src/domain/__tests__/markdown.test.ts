@@ -20,7 +20,9 @@ describe('parseRecipeMarkdown & serializeRecipeMarkdown', () => {
     expect(parsed.ingredientGroups[0].items).toContain('Salt, to taste');
     expect(parsed.ingredientGroups[1].name).toBe('For Searing');
     expect(parsed.steps).toHaveLength(3);
-    expect(parsed.personalNotes).toBe('Extra squeeze of lemon right before serving makes it pop.');
+    expect(parsed.personalNotes).toBe(
+      'A squeeze of lemon right before serving cuts through the garlic butter.'
+    );
 
     const serialized = serializeRecipeMarkdown(parsed);
     const reparsed = parseRecipeMarkdown(serialized);
@@ -79,5 +81,13 @@ Use plenty of pasta water.
     expect(parsed.status).toBe('draft');
     expect(parsed.favorite).toBe(false);
     expect(parsed.source_platform).toBe('upload');
+  });
+
+  it('strips backticks from refrigerator/storage durations when serializing markdown', () => {
+    const parsed = parseRecipeMarkdown(`## Ingredients\n- 1 cup rice\n\n## Steps\n1. Simmer for \`10 min\` with \`1 cup\` rice.\n2. Store in the refrigerator for up to \`3 days\` (or \`1-2 weeks\` frozen).\n`);
+    const serialized = serializeRecipeMarkdown(parsed);
+
+    expect(serialized).toContain('1. Simmer for `10 min` with `1 cup` rice.');
+    expect(serialized).toContain('2. Store in the refrigerator for up to 3 days (or 1-2 weeks frozen).');
   });
 });

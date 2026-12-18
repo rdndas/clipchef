@@ -42,6 +42,26 @@ export interface GeminiParsedRecipe {
 const LEADING_QTY_RE =
   /^((?:\d+\s+\d+\/\d+|\d+\/\d+|\d+(?:\.\d+)?(?:\s*[¼½¾⅓⅔⅛⅜⅝⅞])?|[¼½¾⅓⅔⅛⅜⅝⅞]))(?:\s*([-–])\s*((?:\d+\s+\d+\/\d+|\d+\/\d+|\d+(?:\.\d+)?(?:\s*[¼½¾⅓⅔⅛⅜⅝⅞])?|[¼½¾⅓⅔⅛⅜⅝⅞])))?(?=\s|$|[a-zA-Z])(.*)$/;
 
+const DURATION_NUMBER_PATTERN =
+  '(?:\\d+\\s+\\d+\\/\\d+|\\d+\\/\\d+|\\d+(?:\\.\\d+)?(?:\\s*[¼½¾⅓⅔⅛⅜⅝⅞])?|[¼½¾⅓⅔⅛⅜⅝⅞])';
+const STORAGE_DURATION_SPAN_RE = new RegExp(
+  `^(?:(?:up\\s+to|about|around|approx\\.?|approximately|for)\\s+)?${DURATION_NUMBER_PATTERN}(?:\\s*(?:[-–]|to)\\s*${DURATION_NUMBER_PATTERN})?\\s*(?:day|days|wk|wks|week|weeks|month|months|yr|yrs|year|years)(?=$|[\\s.,;!?\\)\\]])`,
+  'i'
+);
+const NON_SCALABLE_SPAN_RE =
+  /(?:°\s*[CF]|(?:\d+(?:\.\d+)?)\s*[CF]\b|inch|inches|cm\b|mm\b|\d+\s*x\s*\d+)/i;
+
+export function sanitizeStepBackticks(step: string): string {
+  return step.replace(/`([^`]+)`/g, (full, inner: string) => {
+    const trimmed = inner.trim();
+    if (!trimmed) return full;
+    if (STORAGE_DURATION_SPAN_RE.test(trimmed) || NON_SCALABLE_SPAN_RE.test(trimmed)) {
+      return trimmed;
+    }
+    return full;
+  });
+}
+
 const BASE_RECIPE_PROPERTIES = {
   title: { type: Type.STRING },
   servings: { type: Type.INTEGER, nullable: true },
@@ -125,7 +145,7 @@ export function buildTextSystemInstruction(language: string): string {
     '1. NEVER invent ingredient quantities. Keep unmeasured ingredients faithful (e.g., "Black peppercorns", "Chilli powder (optional)").',
     '2. Return null for servings, prep_time_min, and cook_time_min if they are NOT explicitly stated in the text.',
     '3. Clean formatting noise: strip bullet symbols, remove empty lines, fix reset/broken step numbering into a single sequential list, merge stray continuation lines cleanly, and strip decorative *italics* or **bold**.',
-    '4. In steps, wrap inline ingredient quantities (e.g., `1/2 onion`, `2 tbsp`, `3 cloves`) and cooking durations (e.g., `5 min`, `15 min`) in backticks. Leave temperatures (e.g., 180°C) and pan sizes (e.g., 10-inch) plain without backticks.',
+    '4. In steps, wrap inline ingredient quantities (e.g., `1/2 onion`, `2 tbsp`, `3 cloves`) and cooking durations (e.g., `5 min`, `15 min`) in backticks. Leave temperatures (e.g., 180°C), pan sizes (e.g., 10-inch), and storage/shelf-life durations (e.g., 3 days, 1 week) plain without backticks.',
     '5. If ingredients have no named sub-groups, use a single group with name "".',
     '6. Suggest 3 to 5 short lowercase tags (e.g., ["indian", "seafood", "quick"]).',
     `7. Output in language "${language}", preserving authentic dish and ingredient names.`
@@ -142,7 +162,7 @@ export function buildVideoSystemInstruction(
     '1. Non-recipe gate: First determine if the video actually teaches how to prepare a food or drink recipe. If it is a vlog, skit, product review, or unrelated clip, set isRecipe to false, write a short plain-English explanation in notRecipeReason, and leave ingredients/steps empty.',
     '2. NEVER invent ingredient quantities: Combine spoken audio, on-screen text overlays, and visual cues, prioritizing on-screen text and spoken measurements. If an amount is never stated, keep it faithful without guessing (e.g., "Salt, to taste", "Oil, as needed").',
     '3. Explicit uncertainty warnings: In warnings, list short plain-English notes for anything unclear or estimated (e.g., "Audio was unclear for marinade rest time" or "2 ingredients had no stated quantity"). Return [] if everything was clear.',
-    '4. Backtick syntax in steps: Wrap scalable inline ingredient quantities (e.g., `1.5 tbsp`, `2 cloves`) and step cooking durations (e.g., `6 min`, `15 min`) in backticks. Leave temperatures (e.g., 180°C) and pan sizes (e.g., 10-inch) plain without backticks.',
+    '4. Backtick syntax in steps: Wrap scalable inline ingredient quantities (e.g., `1.5 tbsp`, `2 cloves`) and step cooking durations (e.g., `6 min`, `15 min`) in backticks. Leave temperatures (e.g., 180°C), pan sizes (e.g., 10-inch), and storage/shelf-life durations (e.g., 3 days, 1 week) plain without backticks.',
     `5. Language & structure: Output in language "${language}", preserving authentic dish and ingredient names. If ingredients have no named sub-groups, use a single group with name "". Suggest 3 to 5 short lowercase tags. Return null for servings, prep_time_min, or cook_time_min if not stated in the video.`
   ];
 
@@ -189,7 +209,7 @@ export function normalizeGeminiRecipeOutput(
     : [];
 
   const steps = Array.isArray(parsed.steps)
-    ? parsed.steps.map((s) => String(s).trim()).filter(Boolean)
+    ? parsed.steps.map((s) => sanitizeStepBackticks(String(s).trim())).filter(Boolean)
     : [];
 
   const tags = Array.isArray(parsed.tags)

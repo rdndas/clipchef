@@ -145,6 +145,40 @@ export function scaleIngredientLine(
 
 const TIMER_SPAN_REGEX = /^(\d+(?:\.\d+)?)\s*(sec|secs|second|seconds|min|mins|minute|minutes|hr|hrs|hour|hours)$/i;
 const PROTECTED_SPAN_REGEX = /(?:°\s*[CF]|(?:\d+(?:\.\d+)?)\s*[CF]\b|inch|inches|cm\b|mm\b|\d+\s*x\s*\d+)/i;
+const DURATION_NUMBER_PATTERN =
+  '(?:\\d+\\s+\\d+\\/\\d+|\\d+\\/\\d+|\\d+(?:\\.\\d+)?(?:\\s*[¼½¾⅓⅔⅛⅜⅝⅞])?|[¼½¾⅓⅔⅛⅜⅝⅞])';
+const DURATION_SPAN_REGEX = new RegExp(
+  `^${DURATION_NUMBER_PATTERN}(?:\\s*(?:[-–]|to)\\s*${DURATION_NUMBER_PATTERN})?\\s*(?:sec|secs|second|seconds|min|mins|minute|minutes|hr|hrs|hour|hours|day|days|wk|wks|week|weeks|month|months|yr|yrs|year|years)\\.?$`,
+  'i'
+);
+const STORAGE_DURATION_PREFIX_REGEX = new RegExp(
+  `^(?:(?:up\\s+to|about|around|approx\\.?|approximately|for)\\s+)?${DURATION_NUMBER_PATTERN}(?:\\s*(?:[-–]|to)\\s*${DURATION_NUMBER_PATTERN})?\\s*(?:day|days|wk|wks|week|weeks|month|months|yr|yrs|year|years)(?=$|[\\s.,;!?\\)\\]])`,
+  'i'
+);
+
+export function isStorageDurationSpan(raw: string): boolean {
+  return STORAGE_DURATION_PREFIX_REGEX.test(raw.trim());
+}
+
+/**
+ * Strip backticks from storage/calendar durations (e.g. `` `3 days` ``, `` `3-5 days in the refrigerator` ``)
+ * when writing recipes so they are never treated as scalable quantities.
+ */
+export function unwrapStorageBackticks(step: string): string {
+  return step.replace(/`([^`]+)`/g, (full, inner: string) => {
+    const trimmed = inner.trim();
+    if (!trimmed) return full;
+    return isStorageDurationSpan(trimmed) ? trimmed : full;
+  });
+}
+
+function isProtectedSpan(raw: string): boolean {
+  return (
+    PROTECTED_SPAN_REGEX.test(raw) ||
+    DURATION_SPAN_REGEX.test(raw) ||
+    STORAGE_DURATION_PREFIX_REGEX.test(raw)
+  );
+}
 
 function parseTimerSeconds(raw: string): number | null {
   const m = raw.trim().match(TIMER_SPAN_REGEX);
@@ -161,7 +195,8 @@ function parseTimerSeconds(raw: string): number | null {
 /**
  * Parse a step string into text, scaled inline quantity, and timer segments.
  * Backtick-wrapped spans like `` `1.5 tbsp` `` are scaled, `` `6 min` `` becomes a timer pill,
- * and temperatures/pan sizes (`` `180°C` ``, `` `10-inch` ``) remain untouched.
+ * and temperatures/pan sizes (`` `180°C` ``, `` `10-inch` ``) as well as storage/calendar durations
+ * and duration ranges (`` `3 days` ``, `` `5-7 min` ``, `` `1-2 hours` ``) remain untouched.
  */
 export function parseStepSegments(
   step: string,
@@ -188,7 +223,7 @@ export function parseStepSegments(
         label: inner,
         durationSeconds: timerSeconds
       });
-    } else if (PROTECTED_SPAN_REGEX.test(inner)) {
+    } else if (isProtectedSpan(inner)) {
       segments.push({ type: 'text', text: inner });
     } else {
       const scaled = scaleIngredientLine(inner, baseServings, targetServings);
@@ -232,7 +267,7 @@ export function bakeScaledRecipe(recipe: Recipe, newBaseServings: number): Recip
   const steps = recipe.steps.map((step) =>
     step.replace(/`([^`]+)`/g, (full, inner: string) => {
       const trimmed = inner.trim();
-      if (parseTimerSeconds(trimmed) !== null || PROTECTED_SPAN_REGEX.test(trimmed)) {
+      if (parseTimerSeconds(trimmed) !== null || isProtectedSpan(trimmed)) {
         return full;
       }
       const scaled = scaleIngredientLine(trimmed, recipe.servings, safeTarget);

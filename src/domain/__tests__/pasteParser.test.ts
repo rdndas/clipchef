@@ -120,4 +120,20 @@ Best served immediately.`;
     expect(reparsed.title).toBe('Tawa Sea Bream fish fry');
     expect(reparsed.steps).toHaveLength(9);
   });
+
+  it('does not leave backticks on refrigerator/storage durations in pasted steps', () => {
+    const pasted = `Overnight Oats
+Ingredients:
+- 1 cup oats
+
+Steps:
+1. Mix 1 cup oats and chill for 10 min.
+2. Store in the refrigerator for \`3 days\` or up to 5 days.`;
+
+    const result = parsePastedRecipeText(pasted);
+    expect(result.recipe.steps).toEqual([
+      'Mix `1 cup` oats and chill for `10 min`.',
+      'Store in the refrigerator for 3 days or up to 5 days.'
+    ]);
+  });
 });

@@ -17,8 +17,8 @@ export default defineConfig({
         name: 'ClipChef — Personal Recipe Vault',
         short_name: 'ClipChef',
         description: 'Scalable cooking recipes stored as Markdown in your Google Drive Recipe Vault.',
-        theme_color: '#FFFFFF',
-        background_color: '#FFFFFF',
+        theme_color: '#FAF8F5',
+        background_color: '#FAF8F5',
         display: 'standalone',
         start_url: '/',
         icons: [

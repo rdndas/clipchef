@@ -1,11 +1,9 @@
 import {
-  BookOpen,
   Cloud,
-  FileEdit,
+  LogOut,
   Plus,
   RefreshCw,
   Settings as SettingsIcon,
-  Star,
   WifiOff
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -55,6 +53,8 @@ import {
   syncDriveVault
 } from './storage/vaultService.ts';
 
+const ALLOW_DEMO_MODE = import.meta.env.DEV;
+
 type ViewRoute =
   | { name: 'library' }
   | { name: 'detail'; id: string }
@@ -72,10 +72,11 @@ function applyThemeClass(pref: ThemePreference) {
   const useDark = pref === 'dark' || (pref === 'system' && prefersDark);
   document.documentElement.classList.toggle('dark', useDark);
   localStorage.setItem('clipchef-theme', pref);
-  const themeMeta = document.querySelector('meta[name="theme-color"]:not([media])') as HTMLMetaElement | null;
-  if (themeMeta) {
-    themeMeta.content = useDark ? '#09090B' : '#FFFFFF';
-  }
+  const color = useDark ? '#100F0D' : '#F5F0E8';
+  const themeMetas = document.querySelectorAll('meta[name="theme-color"]');
+  themeMetas.forEach((meta) => {
+    (meta as HTMLMetaElement).content = color;
+  });
 }
 
 export function App() {
@@ -93,6 +94,7 @@ export function App() {
   const [addSheetOpen, setAddSheetOpen] = useState(false);
   const [addInitialUrl, setAddInitialUrl] = useState('');
   const [timers, setTimers] = useState<KitchenTimer[]>([]);
+  const [checkedByRecipe, setCheckedByRecipe] = useState<Record<string, Record<string, boolean>>>({});
   const [cookMode, setCookMode] = useState<{
     recipeId: string;
     targetServings: number;
@@ -112,6 +114,26 @@ export function App() {
   const [language, setLanguage] = useState('en');
   const [byokKey, setByokKey] = useState('');
   const [importStatus, setImportStatus] = useState<ImportServiceStatus | null>(null);
+  const [confirmSignOut, setConfirmSignOut] = useState(false);
+  const signOutRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!confirmSignOut) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (signOutRef.current && !signOutRef.current.contains(e.target as Node)) {
+        setConfirmSignOut(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setConfirmSignOut(false);
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [confirmSignOut]);
   const [importJobs, setImportJobs] = useState<ImportJob[]>([]);
   const [draftReviewMeta, setDraftReviewMeta] = useState<Record<string, DraftReviewMeta>>({});
   const [reanalyzingId, setReanalyzingId] = useState<string | null>(null);
@@ -276,9 +298,11 @@ export function App() {
         } catch {
           // Backend unreachable or offline
         }
-        fetchImportServiceStatus().then((status) => {
-          if (status) setImportStatus(status);
-        });
+        if (authStatus.authenticated) {
+          fetchImportServiceStatus().then((status) => {
+            if (status) setImportStatus(status);
+          });
+        }
       }
       setAuth(authStatus);
 
@@ -293,10 +317,16 @@ export function App() {
         return;
       }
 
-      if (savedMode === 'demo' || (!navigator.onLine && cached.length > 0)) {
-        const activeMode: AppMode = savedMode === 'drive' ? 'drive' : 'demo';
-        setMode(activeMode);
-        if (activeMode === 'demo' && cached.length === 0) {
+      if (!navigator.onLine && savedMode === 'drive' && cached.length > 0) {
+        setMode('drive');
+        setRecipes(cached);
+        setLoading(false);
+        return;
+      }
+
+      if (ALLOW_DEMO_MODE && (savedMode === 'demo' || (!navigator.onLine && cached.length > 0))) {
+        setMode('demo');
+        if (cached.length === 0) {
           setRecipes(await seedDemoRecipes());
         } else {
           setRecipes(cached);
@@ -312,6 +342,7 @@ export function App() {
   }, [handleSyncDrive]);
 
   const handleStartDemo = async () => {
+    if (!ALLOW_DEMO_MODE) return;
     const seeded = await seedDemoRecipes(true);
     setRecipes(seeded);
     setMode('demo');
@@ -421,7 +452,7 @@ export function App() {
           label: shortLabel,
           sourceUrl: url,
           status: 'running',
-          stageText: 'Prepping the ingredients...'
+          stageText: 'Starting import...'
         },
         ...prev
       ]);
@@ -440,7 +471,7 @@ export function App() {
           [saved.id]: {
             warnings: driveFallback
               ? [
-                  'Saved locally because Google Drive sync failed. Open Edit → Save once back online.',
+                  'Saved on this device because Google Drive sync failed. Open Edit and Save when back online.',
                   ...result.warnings
                 ]
               : result.warnings,
@@ -491,7 +522,7 @@ export function App() {
           sourceUrl: opts?.sourceUrl,
           sourcePlatform: opts?.sourcePlatform ?? 'upload',
           status: 'running',
-          stageText: 'Prepping the ingredients...'
+          stageText: 'Starting import...'
         },
         ...prev
       ]);
@@ -511,7 +542,7 @@ export function App() {
           [saved.id]: {
             warnings: driveFallback
               ? [
-                  'Saved locally because Google Drive sync failed. Open Edit → Save once back online.',
+                  'Saved on this device because Google Drive sync failed. Open Edit and Save when back online.',
                   ...result.warnings
                 ]
               : result.warnings,
@@ -665,12 +696,12 @@ export function App() {
       <SignInView
         oauthConfigured={auth.configured}
         authError={authError}
+        allowDemo={ALLOW_DEMO_MODE}
         onStartDemo={handleStartDemo}
       />
     );
   }
 
-  const draftCount = recipes.filter((r) => r.recipe.status === 'draft').length;
   const activeDetailRecord =
     route.name === 'detail' ? recipes.find((r) => r.id === route.id) : undefined;
   const activeCookRecord = cookMode
@@ -679,83 +710,41 @@ export function App() {
   const activeEditorRecord =
     route.name === 'editor' && route.id ? recipes.find((r) => r.id === route.id) : undefined;
 
-  const navigateTab = (tab: 'library' | 'drafts' | 'favorites' | 'settings') => {
+  const navigateTab = (tab: 'library' | 'settings') => {
     if (tab === 'settings') {
       setRoute({ name: 'settings' });
       return;
     }
     setRoute({ name: 'library' });
-    setLibraryFilter(tab === 'library' ? 'all' : tab === 'drafts' ? 'draft' : 'favorites');
+    setLibraryFilter('all');
   };
 
-  const activeTab =
-    route.name === 'settings'
-      ? 'settings'
-      : route.name === 'library' && libraryFilter === 'draft'
-        ? 'drafts'
-        : route.name === 'library' && libraryFilter === 'favorites'
-          ? 'favorites'
-          : 'library';
+  const activeTab = route.name === 'settings' ? 'settings' : 'library';
 
   return (
     <div
       className={`min-h-screen surface-canvas text-ink ${
-        timers.length > 0 ? 'pb-40 md:pb-28' : 'pb-24 md:pb-12'
+        timers.length > 0 ? 'pb-28' : 'pb-12'
       }`}
     >
       {/* Top Header */}
-      <header className="sticky top-0 z-30 surface-canvas/95 backdrop-blur-sm border-b border-[var(--border-hairline)]">
+      <header
+        aria-hidden={Boolean(cookMode && activeCookRecord)}
+        className="sticky top-0 z-30 bg-[var(--bg-canvas)]/95 backdrop-blur-sm border-b border-[var(--border-hairline)]"
+      >
         <div className="max-w-[960px] mx-auto px-5 h-14 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-6">
-            <button
-              type="button"
-              onClick={() => navigateTab('library')}
-              className="flex items-center gap-2.5 font-heading font-bold text-lg tracking-[-0.02em] text-ink"
-            >
-              <img
-                src="/icon.svg"
-                alt=""
-                className="w-7 h-7 rounded-lg dark:ring-1 dark:ring-white/15"
-              />
-              ClipChef
-            </button>
-
-            <nav className="hidden md:flex items-center gap-1" aria-label="Primary">
-              <button
-                type="button"
-                onClick={() => navigateTab('library')}
-                className={`h-8 px-3.5 rounded-full text-xs font-medium hover-pill-glow ${
-                  activeTab === 'library'
-                    ? 'surface-subtle text-ink'
-                    : 'text-muted'
-                }`}
-              >
-                Library
-              </button>
-              <button
-                type="button"
-                onClick={() => navigateTab('drafts')}
-                className={`h-8 px-3.5 rounded-full text-xs font-medium hover-pill-glow ${
-                  activeTab === 'drafts'
-                    ? 'surface-subtle text-ink'
-                    : 'text-muted'
-                }`}
-              >
-                Drafts{draftCount > 0 ? ` (${draftCount})` : ''}
-              </button>
-              <button
-                type="button"
-                onClick={() => navigateTab('favorites')}
-                className={`h-8 px-3.5 rounded-full text-xs font-medium hover-pill-glow ${
-                  activeTab === 'favorites'
-                    ? 'surface-subtle text-ink'
-                    : 'text-muted'
-                }`}
-              >
-                Favorites
-              </button>
-            </nav>
-          </div>
+          <button
+            type="button"
+            onClick={() => navigateTab('library')}
+            className="flex items-center gap-2.5 font-heading font-bold text-lg tracking-[-0.02em] text-ink"
+          >
+            <img
+              src="/icon.svg"
+              alt=""
+              className="w-7 h-7 rounded-lg dark:ring-1 dark:ring-white/15"
+            />
+            ClipChef
+          </button>
 
           <div className="flex items-center gap-2">
             {isOffline ? (
@@ -764,24 +753,16 @@ export function App() {
                 Offline
               </span>
             ) : mode === 'drive' ? (
-              <div className="relative inline-flex items-center p-[1.5px] rounded-full">
-                {syncing && (
-                  <>
-                    <span
-                      aria-hidden="true"
-                      className="sync-google-ring pointer-events-none absolute -inset-[2px] rounded-full overflow-hidden blur-[6px] opacity-85"
-                    />
-                    <span
-                      aria-hidden="true"
-                      className="sync-google-ring pointer-events-none absolute inset-0 rounded-full overflow-hidden"
-                    />
-                  </>
-                )}
+              <div
+                className={`relative inline-flex items-center p-[1.5px] rounded-full ${
+                  syncing ? 'warm-progress-shimmer' : ''
+                }`}
+              >
                 <button
                   type="button"
                   onClick={handleSyncDrive}
                   disabled={syncing}
-                  className={`relative z-10 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium surface-subtle transition-all duration-300 ${
+                  className={`relative z-10 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-medium surface-subtle transition-all duration-300 ${
                     syncing
                       ? 'border border-transparent text-ink'
                       : syncStatus === 'success'
@@ -803,24 +784,107 @@ export function App() {
               </div>
             ) : (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium surface-subtle hairline-border text-muted">
-                Demo Vault
+                Demo Mode
               </span>
+            )}
+
+            {route.name === 'library' && !cookMode && !(isOffline && mode === 'drive') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setAddInitialUrl('');
+                  setAddSheetOpen(true);
+                }}
+                className="hidden sm:inline-flex h-10 px-3.5 rounded-full btn-primary font-medium text-xs items-center gap-1.5"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Add Recipe
+              </button>
             )}
 
             <button
               type="button"
               onClick={() => navigateTab('settings')}
               aria-label="Settings"
-              className="hidden md:inline-flex w-9 h-9 items-center justify-center rounded-full text-muted hover-pill-glow"
+              aria-current={activeTab === 'settings' ? 'page' : undefined}
+              title="Settings"
+              className={`inline-flex w-11 h-11 items-center justify-center rounded-full hover-pill-glow ${
+                activeTab === 'settings'
+                  ? 'surface-card text-ink hairline-border'
+                  : 'text-muted'
+              }`}
             >
               <SettingsIcon className="w-4 h-4" />
             </button>
+
+            <div ref={signOutRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setConfirmSignOut((v) => !v)}
+                aria-label={mode === 'drive' ? 'Sign out' : 'Exit Demo Mode'}
+                aria-expanded={confirmSignOut}
+                title={mode === 'drive' ? 'Sign out' : 'Exit Demo Mode'}
+                className={`inline-flex w-11 h-11 items-center justify-center rounded-full hover-pill-glow ${
+                  confirmSignOut ? 'surface-card text-ink hairline-border' : 'text-muted'
+                }`}
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+
+              {confirmSignOut && (
+                <div
+                  role="dialog"
+                  aria-label={mode === 'drive' ? 'Confirm sign out' : 'Confirm exit demo'}
+                  className="absolute right-0 top-full mt-2 w-64 p-3.5 rounded-xl surface-card hairline-border shadow-md space-y-3 z-50 animate-stage-fade"
+                >
+                  <p className="text-xs text-ink leading-relaxed">
+                    {mode === 'drive'
+                      ? 'Sign out and clear cached recipes on this device?'
+                      : 'Exit Demo Mode and clear demo recipes from this browser?'}
+                  </p>
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmSignOut(false)}
+                      className="h-9 px-3 rounded-lg btn-secondary text-xs font-medium"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmSignOut(false);
+                        handleSignOut();
+                      }}
+                      className="h-9 px-3 rounded-lg bg-red-600 text-white hover:bg-red-700 text-xs font-medium"
+                    >
+                      {mode === 'drive' ? 'Sign Out' : 'Exit Demo'}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </header>
 
       {/* Main Container */}
-      <main className="max-w-[960px] mx-auto px-5 pt-6">
+      <main
+        aria-hidden={Boolean(cookMode && activeCookRecord)}
+        inert={Boolean(cookMode && activeCookRecord)}
+        className="max-w-[960px] mx-auto px-5 pt-6"
+        style={
+          timers.length > 0
+            ? { paddingBottom: 'calc(var(--timer-bar-height, 0px) + 1.5rem)' }
+            : undefined
+        }
+      >
+        {isOffline && mode === 'drive' && (
+          <div className="mb-4 px-3.5 py-2.5 rounded-xl surface-subtle hairline-border text-xs text-muted flex items-center gap-2">
+            <WifiOff className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+            <span>You&apos;re offline. You can read your saved recipes, but editing needs a connection.</span>
+          </div>
+        )}
         {route.name === 'library' && (
           <LibraryView
             recipes={recipes}
@@ -853,6 +917,10 @@ export function App() {
             reviewMeta={draftReviewMeta[activeDetailRecord.id]}
             reanalyzing={reanalyzingId === activeDetailRecord.id}
             apifyConfigured={Boolean(importStatus?.apifyConfigured)}
+            checkedItems={checkedByRecipe[activeDetailRecord.id] ?? {}}
+            onCheckedItemsChange={(next) =>
+              setCheckedByRecipe((prev) => ({ ...prev, [activeDetailRecord.id]: next }))
+            }
             onBack={() => setRoute({ name: 'library' })}
             onEdit={() => setRoute({ name: 'editor', id: activeDetailRecord.id })}
             onSaveRecipe={(updated) => handleSaveRecipe(updated, activeDetailRecord)}
@@ -925,22 +993,20 @@ export function App() {
             }}
             onSyncNow={handleSyncDrive}
             onResetDemo={handleResetDemo}
-            onSignOut={handleSignOut}
           />
         )}
       </main>
 
-      {/* Floating + Add Button */}
-      {route.name !== 'editor' && !cookMode && !(isOffline && mode === 'drive') && (
+      {/* Floating + Add Button (Mobile Library only so it stays in thumb reach without detaching on desktop) */}
+      {route.name === 'library' && !cookMode && !(isOffline && mode === 'drive') && (
         <button
           type="button"
           onClick={() => {
             setAddInitialUrl('');
             setAddSheetOpen(true);
           }}
-          className={`fixed right-5 ${
-            timers.length > 0 ? 'bottom-36 md:bottom-20' : 'bottom-20 md:bottom-8'
-          } z-40 h-12 px-5 rounded-full btn-primary font-medium text-sm inline-flex items-center gap-2 transition-transform active:scale-95`}
+          style={{ bottom: 'calc(var(--timer-bar-height, 0px) + 1.25rem)' }}
+          className="sm:hidden fixed right-5 z-40 h-12 px-5 rounded-full btn-primary font-medium text-sm inline-flex items-center gap-2 shadow-md transition-all active:scale-95"
         >
           <Plus className="w-4 h-4" />
           Add
@@ -958,16 +1024,17 @@ export function App() {
           onTargetServingsChange={(targetServings) =>
             setCookMode((prev) => (prev ? { ...prev, targetServings } : prev))
           }
-          onToggleIngredient={(key) =>
-            setCookMode((prev) =>
-              prev
-                ? {
-                    ...prev,
-                    checkedItems: { ...prev.checkedItems, [key]: !prev.checkedItems[key] }
-                  }
-                : prev
-            )
-          }
+          onToggleIngredient={(key) => {
+            setCookMode((prev) => {
+              if (!prev) return prev;
+              const nextChecked = { ...prev.checkedItems, [key]: !prev.checkedItems[key] };
+              setCheckedByRecipe((byRecipe) => ({
+                ...byRecipe,
+                [prev.recipeId]: nextChecked
+              }));
+              return { ...prev, checkedItems: nextChecked };
+            });
+          }}
           onStartTimer={(durationSeconds, name, stepNumber) =>
             handleStartTimer(durationSeconds, name, stepNumber, activeCookRecord.id)
           }
@@ -986,8 +1053,8 @@ export function App() {
       {/* Sticky Bottom Multi-Timer Bar */}
       <MultiTimerBar
         timers={timers}
-        offsetForMobileNav={!cookMode}
-        showAddButton={timers.length > 0 && Boolean(cookMode)}
+        offsetForMobileNav={false}
+        showAddButton={false}
         onTogglePause={handleToggleTimerPause}
         onAddMinute={handleAddTimerMinute}
         onRename={handleRenameTimer}
@@ -996,37 +1063,6 @@ export function App() {
           handleStartTimer(durationSeconds, name, undefined, cookMode?.recipeId)
         }
       />
-
-      {/* Mobile 4-Item Bottom Tab Bar */}
-      <nav
-        aria-label="Mobile navigation"
-        className="md:hidden fixed bottom-0 inset-x-0 z-30 h-16 surface-canvas/95 backdrop-blur-sm border-t border-[var(--border-hairline)] grid grid-cols-4"
-      >
-        {(
-          [
-            { id: 'library', label: 'Library', icon: BookOpen },
-            { id: 'drafts', label: 'Drafts', icon: FileEdit },
-            { id: 'favorites', label: 'Favorites', icon: Star },
-            { id: 'settings', label: 'Settings', icon: SettingsIcon }
-          ] as const
-        ).map((tab) => {
-          const Icon = tab.icon;
-          const active = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => navigateTab(tab.id)}
-              className={`flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors ${
-                active ? 'text-ink' : 'text-muted'
-              }`}
-            >
-              <Icon className="w-5 h-5" />
-              <span>{tab.label}</span>
-            </button>
-          );
-        })}
-      </nav>
 
       {/* Hidden fallback file input for failed URL import jobs */}
       <input
@@ -1054,6 +1090,7 @@ export function App() {
       {/* Add / Import Sheet */}
       <AddRecipeSheet
         open={addSheetOpen}
+        mode={mode}
         recipes={recipes}
         language={language}
         isOffline={isOffline}

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { validateInstagramVideoUrl } from './security.js';
 
 export interface InstagramPostData {
   caption: string;
@@ -136,17 +137,35 @@ export async function downloadVideoToTempFile(
   videoUrl: string,
   maxBytes: number
 ): Promise<{ tmpPath: string; mimeType: string }> {
-  const res = await fetch(videoUrl, {
-    headers: {
-      'User-Agent':
-        'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-      Referer: 'https://www.instagram.com/',
-      Accept: 'video/mp4,video/*;q=0.9,*/*;q=0.8'
-    },
-    signal: AbortSignal.timeout(90_000)
-  });
-  if (!res.ok) {
-    throw new Error(`Failed to download Instagram video (${res.status}).`);
+  let currentUrl = validateInstagramVideoUrl(videoUrl).toString();
+  let res: Response | null = null;
+
+  for (let redirects = 0; redirects <= 3; redirects += 1) {
+    res = await fetch(currentUrl, {
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        Referer: 'https://www.instagram.com/',
+        Accept: 'video/mp4,video/*;q=0.9,*/*;q=0.8'
+      },
+      redirect: 'manual',
+      signal: AbortSignal.timeout(90_000)
+    });
+
+    if ([301, 302, 303, 307, 308].includes(res.status)) {
+      const location = res.headers.get('location');
+      if (!location || redirects === 3) {
+        throw new Error('Too many or invalid redirects while downloading Instagram video.');
+      }
+      const nextUrl = new URL(location, currentUrl).toString();
+      currentUrl = validateInstagramVideoUrl(nextUrl).toString();
+      continue;
+    }
+    break;
+  }
+
+  if (!res || !res.ok) {
+    throw new Error(`Failed to download Instagram video (${res?.status ?? 'unknown'}).`);
   }
 
   const contentLengthHeader = res.headers.get('content-length');

@@ -11,6 +11,15 @@ const TRACKING_PARAMS = new Set([
   's'
 ]);
 
+export function isSafeHttpUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Normalize a video source URL for reliable duplicate detection:
  * - Strips tracking params (utm_*, igsh, si, fbclid, etc.)
@@ -26,6 +35,10 @@ export function normalizeSourceUrl(rawUrl: string): string {
     parsed = new URL(trimmed);
   } catch {
     return trimmed;
+  }
+
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    return '';
   }
 
   const host = parsed.hostname.replace(/^www\./, '').toLowerCase();

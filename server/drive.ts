@@ -1,5 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import { Hono } from 'hono';
 import { getDriveAccessToken } from './auth.js';
+import { isValidDriveId } from './security.js';
 
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
 const DRIVE_UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3';
@@ -60,13 +62,11 @@ async function listVaultFiles(accessToken: string, folderId: string): Promise<Dr
   let pageToken: string | undefined;
 
   do {
-    const q = encodeURIComponent(`'${folderId}' in parents and trashed = false`);
     const url = new URL(`${DRIVE_API}/files`);
     url.searchParams.set('q', `'${folderId}' in parents and trashed = false`);
     url.searchParams.set('fields', 'nextPageToken,files(id,name,md5Checksum,modifiedTime,trashed)');
     url.searchParams.set('pageSize', '200');
     if (pageToken) url.searchParams.set('pageToken', pageToken);
-    void q;
 
     const data = await driveJson<{ nextPageToken?: string; files?: DriveFileMeta[] }>(
       url.toString(),
@@ -91,6 +91,9 @@ driveRoutes.get('/sync', async (c) => {
 
   const incomingPageToken = c.req.query('pageToken');
   let folderId = c.req.query('folderId');
+  if (folderId && !isValidDriveId(folderId)) {
+    return c.json({ error: 'Invalid folderId' }, 400);
+  }
 
   try {
     if (!folderId) {
@@ -154,8 +157,12 @@ driveRoutes.get('/sync', async (c) => {
       changes: allChanges
     });
   } catch (err) {
+    console.error('Drive sync failed:', err);
     const status = (err as { status?: number }).status ?? 500;
-    return c.json({ error: (err as Error).message }, status === 410 ? 410 : 500);
+    return c.json(
+      { error: status === 410 ? 'Sync token expired.' : 'Failed to sync with Google Drive.' },
+      status === 410 ? 410 : 500
+    );
   }
 });
 
@@ -164,6 +171,7 @@ driveRoutes.get('/files/:fileId', async (c) => {
   if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
 
   const fileId = c.req.param('fileId');
+  if (!isValidDriveId(fileId)) return c.json({ error: 'Invalid fileId' }, 400);
   const res = await fetch(`${DRIVE_API}/files/${encodeURIComponent(fileId)}?alt=media`, {
     headers: { Authorization: `Bearer ${accessToken}` }
   });
@@ -186,9 +194,12 @@ driveRoutes.post('/files', async (c) => {
   if (!body.fileName || typeof body.content !== 'string') {
     return c.json({ error: 'Missing fileName or content' }, 400);
   }
+  if (body.folderId && !isValidDriveId(body.folderId)) {
+    return c.json({ error: 'Invalid folderId' }, 400);
+  }
 
   const folderId = body.folderId || (await ensureVaultFolder(accessToken));
-  const boundary = `clipchef_${Date.now()}`;
+  const boundary = `clipchef_${randomUUID()}`;
   const metadata = JSON.stringify({
     name: body.fileName,
     mimeType: 'text/markdown',
@@ -227,6 +238,7 @@ driveRoutes.put('/files/:fileId', async (c) => {
   if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
 
   const fileId = c.req.param('fileId');
+  if (!isValidDriveId(fileId)) return c.json({ error: 'Invalid fileId' }, 400);
   const body = (await c.req.json()) as { content?: string };
   if (typeof body.content !== 'string') {
     return c.json({ error: 'Missing content' }, 400);
@@ -250,6 +262,7 @@ driveRoutes.delete('/files/:fileId', async (c) => {
   if (!accessToken) return c.json({ error: 'Unauthorized' }, 401);
 
   const fileId = c.req.param('fileId');
+  if (!isValidDriveId(fileId)) return c.json({ error: 'Invalid fileId' }, 400);
   await driveJson(`${DRIVE_API}/files/${encodeURIComponent(fileId)}`, accessToken, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },

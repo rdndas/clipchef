@@ -3,7 +3,8 @@ import {
   bakeScaledRecipe,
   formatQuantity,
   parseStepSegments,
-  scaleIngredientLine
+  scaleIngredientLine,
+  unwrapStorageBackticks
 } from '../scaler.ts';
 import { parseRecipeMarkdown } from '../markdown.ts';
 import { DEMO_SEEDS } from '../demoRecipes.ts';
@@ -76,6 +77,53 @@ describe('parseStepSegments', () => {
       { type: 'text', text: '.' }
     ]);
   });
+
+  it('protects storage/calendar durations and duration ranges without affecting ingredients containing time words', () => {
+    const storageSegments = parseStepSegments(
+      'Serve with rice, or store in the refrigerator for up to `3 days`.',
+      2,
+      4
+    );
+    expect(storageSegments).toEqual([
+      { type: 'text', text: 'Serve with rice, or store in the refrigerator for up to ' },
+      { type: 'text', text: '3 days' },
+      { type: 'text', text: '.' }
+    ]);
+
+    const rangeSegments = parseStepSegments(
+      'Marinate for `2-3 days` (or `1 week` / `3 months` frozen), simmer `5-7 min` or `1-2 hours`, or `1 1/2 hours` max.',
+      2,
+      4
+    );
+    expect(rangeSegments).toEqual([
+      { type: 'text', text: 'Marinate for ' },
+      { type: 'text', text: '2-3 days' },
+      { type: 'text', text: ' (or ' },
+      { type: 'text', text: '1 week' },
+      { type: 'text', text: ' / ' },
+      { type: 'text', text: '3 months' },
+      { type: 'text', text: ' frozen), simmer ' },
+      { type: 'text', text: '5-7 min' },
+      { type: 'text', text: ' or ' },
+      { type: 'text', text: '1-2 hours' },
+      { type: 'text', text: ', or ' },
+      { type: 'text', text: '1 1/2 hours' },
+      { type: 'text', text: ' max.' }
+    ]);
+
+    const ingredientSegments = parseStepSegments(
+      'Add `2 tbsp triple sec` and `2 slices day-old bread`.',
+      2,
+      4
+    );
+    expect(ingredientSegments).toEqual([
+      { type: 'text', text: 'Add ' },
+      { type: 'quantity', original: '2 tbsp triple sec', scaled: '4 tbsp triple sec', isScaled: true },
+      { type: 'text', text: ' and ' },
+      { type: 'quantity', original: '2 slices day-old bread', scaled: '4 slices day-old bread', isScaled: true },
+      { type: 'text', text: '.' }
+    ]);
+  });
 });
 
 describe('bakeScaledRecipe', () => {
@@ -90,5 +138,41 @@ describe('bakeScaledRecipe', () => {
     expect(baked.steps[1]).toContain('`6 min`');
     expect(baked.steps[1]).toContain('`10-inch`');
     expect(baked.personalNotes).toBe(recipe.personalNotes);
+  });
+
+  it('preserves storage durations and duration ranges untouched when baking scaled recipes', () => {
+    const recipe = parseRecipeMarkdown(DEMO_SEEDS[0].markdown);
+    recipe.steps = [
+      ...recipe.steps,
+      'Simmer for `5-7 min`. Serve with rice, or store in the refrigerator for up to `3 days`.'
+    ];
+    const baked = bakeScaledRecipe(recipe, 4);
+
+    expect(baked.steps[baked.steps.length - 1]).toBe(
+      'Simmer for `5-7 min`. Serve with rice, or store in the refrigerator for up to `3 days`.'
+    );
+  });
+
+  it('protects storage durations with trailing context and unwraps storage backticks', () => {
+    const segments = parseStepSegments(
+      'Keeps for `3 days in the refrigerator` or `up to 2 weeks` frozen.',
+      2,
+      6
+    );
+    expect(segments).toEqual([
+      { type: 'text', text: 'Keeps for ' },
+      { type: 'text', text: '3 days in the refrigerator' },
+      { type: 'text', text: ' or ' },
+      { type: 'text', text: 'up to 2 weeks' },
+      { type: 'text', text: ' frozen.' }
+    ]);
+
+    expect(
+      unwrapStorageBackticks(
+        'Simmer `2 tbsp` sauce for `5 min`. Store in refrigerator for `3 days` or `3-5 days in the fridge`.'
+      )
+    ).toBe(
+      'Simmer `2 tbsp` sauce for `5 min`. Store in refrigerator for 3 days or 3-5 days in the fridge.'
+    );
   });
 });

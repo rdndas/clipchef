@@ -1,6 +1,13 @@
 import { ClipboardPaste, Film, Instagram, Youtube } from 'lucide-react';
 import type { RecipeStatus, SourcePlatform } from '../domain/types.ts';
 
+export const PLATFORM_LABELS: Record<SourcePlatform, string> = {
+  youtube: 'YouTube',
+  instagram: 'Instagram',
+  paste: 'Pasted',
+  upload: 'Upload'
+};
+
 export function PlatformIcon({
   platform,
   className = 'w-3.5 h-3.5'
@@ -15,7 +22,7 @@ export function PlatformIcon({
     return <Instagram className={className} aria-label="Instagram" />;
   }
   if (platform === 'paste') {
-    return <ClipboardPaste className={className} aria-label="Pasted Recipe" />;
+    return <ClipboardPaste className={className} aria-label="Pasted" />;
   }
   return <Film className={className} aria-label="Upload" />;
 }
@@ -26,15 +33,16 @@ const STATUS_LABELS: Record<RecipeStatus, string> = {
   cooked: 'Cooked'
 };
 
+export const STATUS_STYLES: Record<RecipeStatus, string> = {
+  draft: 'status-draft',
+  to_try: 'status-to_try',
+  cooked: 'status-cooked'
+};
+
 export function StatusPill({ status }: { status: RecipeStatus }) {
-  const isDraft = status === 'draft';
   return (
     <span
-      className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium tracking-[0.02em] hairline-border ${
-        isDraft
-          ? 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800/60'
-          : 'surface-subtle text-muted'
-      }`}
+      className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium tracking-[0.02em] border ${STATUS_STYLES[status]}`}
     >
       {STATUS_LABELS[status]}
     </span>

@@ -8,9 +8,9 @@ import {
   Minus,
   Pencil,
   Plus,
+  RefreshCw,
   RotateCcw,
   Save,
-  Sparkles,
   Star,
   Timer
 } from 'lucide-react';
@@ -18,8 +18,9 @@ import { useEffect, useRef, useState } from 'react';
 import { bakeScaledRecipe, parseStepSegments, scaleIngredientLine } from '../domain/scaler.ts';
 import { deriveTimerName } from '../domain/timers.ts';
 import type { DraftReviewMeta, Recipe, RecipeStatus, VaultRecipeRecord } from '../domain/types.ts';
+import { isSafeHttpUrl } from '../domain/url.ts';
 import { MAX_VIDEO_UPLOAD_BYTES } from '../domain/videoImport.ts';
-import { PlatformIcon, StatusPill } from './PlatformIcon.tsx';
+import { PLATFORM_LABELS, PlatformIcon, STATUS_STYLES } from './PlatformIcon.tsx';
 
 interface RecipeDetailViewProps {
   record: VaultRecipeRecord;
@@ -27,6 +28,8 @@ interface RecipeDetailViewProps {
   reviewMeta?: DraftReviewMeta;
   reanalyzing?: boolean;
   apifyConfigured?: boolean;
+  checkedItems?: Record<string, boolean>;
+  onCheckedItemsChange?: (next: Record<string, boolean>) => void;
   onBack: () => void;
   onEdit: () => void;
   onSaveRecipe: (updated: Recipe) => Promise<void>;
@@ -44,6 +47,8 @@ export function RecipeDetailView({
   reviewMeta,
   reanalyzing = false,
   apifyConfigured = false,
+  checkedItems: controlledCheckedItems,
+  onCheckedItemsChange,
   onBack,
   onEdit,
   onSaveRecipe,
@@ -56,29 +61,47 @@ export function RecipeDetailView({
 }: RecipeDetailViewProps) {
   const { recipe } = record;
   const [targetServings, setTargetServings] = useState(recipe.servings);
-  const [checkedItems, setCheckedItems] = useState<Record<string, boolean>>({});
+  const [localCheckedItems, setLocalCheckedItems] = useState<Record<string, boolean>>({});
+  const checkedItems = controlledCheckedItems ?? localCheckedItems;
+  const setCheckedItems = onCheckedItemsChange ?? setLocalCheckedItems;
+  const [confirmDiscardNotes, setConfirmDiscardNotes] = useState(false);
   const [notesDraft, setNotesDraft] = useState(recipe.personalNotes);
   const [savingNotes, setSavingNotes] = useState(false);
   const [savingScale, setSavingScale] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const noticeTimerRef = useRef<number | null>(null);
   const reanalyzeFileRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
+    if (!controlledCheckedItems) {
+      setLocalCheckedItems({});
+    }
+  }, [record.id, controlledCheckedItems]);
+
+  useEffect(() => {
     setTargetServings(recipe.servings);
+  }, [record.id, recipe.servings]);
+
+  useEffect(() => {
     setNotesDraft(recipe.personalNotes);
-    setCheckedItems({});
-  }, [record.id, recipe.servings, recipe.personalNotes]);
+  }, [record.id, recipe.personalNotes]);
 
   const isScaled = targetServings !== recipe.servings;
   const totalMin = recipe.prep_time_min + recipe.cook_time_min;
 
-  const showNotice = (msg: string) => {
+  const showNotice = (msg: string, isError = false) => {
+    if (noticeTimerRef.current !== null) {
+      window.clearTimeout(noticeTimerRef.current);
+      noticeTimerRef.current = null;
+    }
     setNotice(msg);
-    window.setTimeout(() => setNotice(null), 3500);
+    if (!isError) {
+      noticeTimerRef.current = window.setTimeout(() => setNotice(null), 4000);
+    }
   };
 
   const handleToggleItem = (key: string) => {
-    setCheckedItems((prev) => ({ ...prev, [key]: !prev[key] }));
+    setCheckedItems({ ...checkedItems, [key]: !checkedItems[key] });
   };
 
   const handleStatusChange = (newStatus: RecipeStatus) => {
@@ -139,9 +162,9 @@ export function RecipeDetailView({
     ) {
       try {
         await onReanalyzeUrl(record, { forceVideo: true });
-        showNotice('Re-analyzed with Gemini (Personal Notes preserved).');
+        showNotice('Recipe updated. Personal notes kept.');
       } catch (err) {
-        showNotice((err as Error).message || 'Re-analysis failed.');
+        showNotice((err as Error).message || 'Re-analysis failed.', true);
       }
       return;
     }
@@ -160,14 +183,14 @@ export function RecipeDetailView({
     e.target.value = '';
     if (!file || !onReanalyzeFile) return;
     if (file.size > MAX_VIDEO_UPLOAD_BYTES) {
-      showNotice('Video file exceeds the 30 MB upload limit for v1.');
+      showNotice('Video file exceeds the 30 MB upload limit.', true);
       return;
     }
     try {
       await onReanalyzeFile(record, file);
-      showNotice('Re-analyzed video with Gemini (Personal Notes preserved).');
+      showNotice('Recipe updated from video. Personal notes kept.');
     } catch (err) {
-      showNotice((err as Error).message || 'Re-analysis failed.');
+      showNotice((err as Error).message || 'Re-analysis failed.', true);
     }
   };
 
@@ -177,29 +200,45 @@ export function RecipeDetailView({
       <div className="flex items-center justify-between gap-2">
         <button
           type="button"
-          onClick={onBack}
-          className="inline-flex items-center gap-1.5 text-sm font-medium text-muted hover:text-ink transition-colors shrink-0 whitespace-nowrap"
+          onClick={() => {
+            if (notesDirty && !confirmDiscardNotes) {
+              setConfirmDiscardNotes(true);
+              window.setTimeout(() => setConfirmDiscardNotes(false), 4000);
+              return;
+            }
+            onBack();
+          }}
+          className={`inline-flex items-center gap-1.5 text-sm font-medium transition-colors shrink-0 whitespace-nowrap ${
+            confirmDiscardNotes
+              ? 'text-amber-600 dark:text-amber-400'
+              : 'text-muted hover:text-ink'
+          }`}
         >
           <ArrowLeft className="w-4 h-4 shrink-0" />
-          <span className="sm:hidden">Back</span>
-          <span className="hidden sm:inline">Back to Library</span>
+          {confirmDiscardNotes ? (
+            <span>Discard unsaved notes?</span>
+          ) : (
+            <>
+              <span className="sm:hidden">Back</span>
+              <span className="hidden sm:inline">Back to Library</span>
+            </>
+          )}
         </button>
 
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <button
             type="button"
             onClick={() => onStartCookMode(targetServings, checkedItems)}
-            className="h-9 px-3 sm:px-3.5 rounded-lg btn-primary text-xs font-medium inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap"
+            className="hidden sm:inline-flex h-10 px-3.5 rounded-lg btn-primary text-xs font-medium items-center gap-1.5 shrink-0 whitespace-nowrap"
           >
             <Flame className="w-3.5 h-3.5 shrink-0" />
-            <span className="sm:hidden">Cook Mode</span>
-            <span className="hidden sm:inline">Start Cook Mode</span>
+            <span>Start Cook Mode</span>
           </button>
           <button
             type="button"
             onClick={onEdit}
             disabled={mutationsDisabled}
-            className="h-9 px-2.5 sm:px-3 rounded-lg btn-secondary text-xs font-medium inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap disabled:opacity-50"
+            className="h-10 px-3 rounded-lg btn-secondary text-xs font-medium inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap disabled:opacity-50"
           >
             <Pencil className="w-3.5 h-3.5 shrink-0" />
             Edit
@@ -215,20 +254,21 @@ export function RecipeDetailView({
             type="button"
             disabled={!canReanalyze || reanalyzing}
             onClick={handleReanalyzeClick}
+            aria-label={reanalyzing ? 'Re-importing recipe' : 'Re-import recipe'}
             title={
               recipe.source_platform === 'paste'
-                ? 'Re-analyze is available for video recipes'
-                : 'Re-analyze with Gemini (preserves Personal Notes)'
+                ? 'Re-import is available for video recipes'
+                : 'Re-import from video (keeps personal notes)'
             }
-            className="h-9 px-2.5 sm:px-3 rounded-lg btn-secondary text-xs font-medium inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap disabled:opacity-50"
+            className="h-10 px-3 rounded-lg btn-secondary text-xs font-medium inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap disabled:opacity-50"
           >
             {reanalyzing ? (
               <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />
             ) : (
-              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              <RefreshCw className="w-3.5 h-3.5 shrink-0" />
             )}
             <span className="hidden sm:inline">
-              {reanalyzing ? 'Re-analyzing...' : 'Re-analyze'}
+              {reanalyzing ? 'Re-importing...' : 'Re-import'}
             </span>
           </button>
         </div>
@@ -236,18 +276,30 @@ export function RecipeDetailView({
 
       {/* Toast / Notice */}
       {notice && (
-        <div className="hairline-border rounded-xl surface-subtle px-4 py-2.5 text-xs font-medium text-ink">
-          {notice}
+        <div
+          role="status"
+          aria-live="polite"
+          className="hairline-border rounded-xl surface-card px-4 py-2.5 text-xs font-medium text-ink flex items-center justify-between gap-2 animate-stage-fade"
+        >
+          <span>{notice}</span>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            aria-label="Dismiss notice"
+            className="w-7 h-7 flex items-center justify-center rounded-md text-muted hover:text-ink shrink-0"
+          >
+            ×
+          </button>
         </div>
       )}
 
       {/* Draft Review Banner */}
       {recipe.status === 'draft' && (
-        <div className="hairline-border rounded-2xl bg-amber-50/70 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800/60 p-4 space-y-3">
+        <div className="border rounded-2xl status-draft p-4 space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2">
-                <p className="text-sm font-semibold text-ink">Draft Recipe — Ready for review</p>
+                <p className="text-sm font-semibold text-ink">Draft Recipe</p>
                 {(reviewMeta?.extractionSource === 'youtube_description' ||
                   reviewMeta?.extractionSource === 'instagram_caption') && (
                   <span className="px-2 py-0.5 rounded-full text-[11px] font-medium surface-canvas hairline-border text-muted">
@@ -258,7 +310,7 @@ export function RecipeDetailView({
                 )}
               </div>
               <p className="text-xs text-muted">
-                Review the ingredients and steps, or mark this Recipe ready to try.
+                Check the ingredients and steps, or mark it ready to try.
               </p>
             </div>
             <div className="flex items-center gap-2 shrink-0">
@@ -272,8 +324,7 @@ export function RecipeDetailView({
                     onClick={() => onReanalyzeUrl(record, { forceVideo: true })}
                     className="h-9 px-3 rounded-lg btn-secondary text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-50"
                   >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    Watch video instead
+                    Re-import from video
                   </button>
                 )}
               <button
@@ -283,14 +334,14 @@ export function RecipeDetailView({
                 className="h-9 px-3.5 rounded-lg btn-primary text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-50"
               >
                 <Check className="w-3.5 h-3.5" />
-                Mark Ready
+                Mark as To Try
               </button>
             </div>
           </div>
 
           {reviewMeta && reviewMeta.warnings.length > 0 && (
             <div className="pt-2.5 border-t border-amber-200/70 dark:border-amber-800/40 space-y-1">
-              <p className="text-[11px] font-semibold text-ink">Gemini notes to double-check:</p>
+              <p className="text-[11px] font-semibold text-ink">Things to check:</p>
               <ul className="list-disc list-inside space-y-0.5 text-xs text-muted">
                 {reviewMeta.warnings.map((w, idx) => (
                   <li key={idx}>{w}</li>
@@ -302,7 +353,7 @@ export function RecipeDetailView({
       )}
 
       {/* Recipe Header */}
-      <header className="hairline-border rounded-2xl surface-canvas p-5 sm:p-6 space-y-4">
+      <header className="hairline-border rounded-2xl surface-card p-5 sm:p-6 space-y-4">
         <div className="flex items-start justify-between gap-4">
           <div className="space-y-2 min-w-0">
             <h1 className="font-heading text-[28px] sm:text-[36px] leading-[34px] sm:leading-[44px] font-bold tracking-[-0.02em] text-ink">
@@ -311,16 +362,16 @@ export function RecipeDetailView({
             <div className="flex flex-wrap items-center gap-3 text-xs text-muted tabular-nums">
               <span className="inline-flex items-center gap-1.5">
                 <PlatformIcon platform={recipe.source_platform} />
-                <span className="capitalize">{recipe.source_platform}</span>
+                <span>{PLATFORM_LABELS[recipe.source_platform]}</span>
               </span>
-              {recipe.source_url && (
+              {recipe.source_url && isSafeHttpUrl(recipe.source_url) && (
                 <a
                   href={recipe.source_url}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   className="inline-flex items-center gap-1 hover:text-ink underline underline-offset-2"
                 >
-                  Source video
+                  {recipe.source_platform === 'paste' ? 'Source link' : 'Source video'}
                   <ExternalLink className="w-3 h-3" />
                 </a>
               )}
@@ -338,19 +389,22 @@ export function RecipeDetailView({
             onClick={handleToggleFavorite}
             disabled={mutationsDisabled}
             aria-label={recipe.favorite ? 'Remove from favorites' : 'Add to favorites'}
-            className={`p-2 rounded-full hairline-border surface-canvas hover-pill-glow text-muted shrink-0 disabled:opacity-50 ${
-              recipe.favorite ? 'glow-favorite' : ''
+            aria-pressed={recipe.favorite}
+            className={`w-11 h-11 flex items-center justify-center rounded-full border border-[var(--border-control)] surface-card hover-pill-glow text-muted shrink-0 disabled:opacity-50 ${
+              recipe.favorite ? 'card-favorite' : ''
             }`}
           >
             <Star
-              className={`w-5 h-5 ${recipe.favorite ? 'fill-amber-400 text-amber-400' : ''}`}
+              key={String(recipe.favorite)}
+              className={`w-5 h-5 ${
+                recipe.favorite ? 'fill-amber-400 text-amber-500 animate-pop-subtle' : ''
+              }`}
             />
           </button>
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[var(--border-hairline)]">
           <div className="flex flex-wrap items-center gap-1.5">
-            <StatusPill status={recipe.status} />
             {recipe.tags.map((tag) => (
               <span
                 key={tag}
@@ -362,34 +416,51 @@ export function RecipeDetailView({
           </div>
 
           <div className="flex items-center gap-1.5">
-            {(['draft', 'to_try', 'cooked'] as RecipeStatus[]).map((st) => (
-              <button
-                key={st}
-                type="button"
-                disabled={mutationsDisabled || recipe.status === st}
-                onClick={() => handleStatusChange(st)}
-                className={`h-7 px-2.5 rounded-full text-[11px] font-medium transition-all ${
-                  recipe.status === st
-                    ? 'btn-primary'
-                    : 'surface-subtle text-muted hover-pill-glow disabled:opacity-50'
-                }`}
-              >
-                {st === 'draft' ? 'Draft' : st === 'to_try' ? 'To Try' : 'Cooked'}
-              </button>
-            ))}
+            {(['draft', 'to_try', 'cooked'] as RecipeStatus[]).map((st) => {
+              const active = recipe.status === st;
+              return (
+                <button
+                  key={st}
+                  type="button"
+                  aria-pressed={active}
+                  disabled={mutationsDisabled}
+                  onClick={() => {
+                    if (!active) handleStatusChange(st);
+                  }}
+                  className={`min-h-[36px] px-3 rounded-full text-xs font-medium border transition-all ${
+                    active
+                      ? STATUS_STYLES[st]
+                      : 'surface-subtle border-[var(--border-hairline)] text-muted hover-pill-glow disabled:opacity-50'
+                  }`}
+                >
+                  {st === 'draft' ? 'Draft' : st === 'to_try' ? 'To Try' : 'Cooked'}
+                </button>
+              );
+            })}
           </div>
         </div>
       </header>
 
       {/* Main 2-Column Content (Desktop) / Stacked (Mobile) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start pb-20 sm:pb-0">
         {/* Ingredients Column */}
-        <section className="lg:col-span-5 hairline-border rounded-2xl surface-canvas p-5 space-y-4">
-          <div className="flex items-center justify-between gap-2">
+        <section className="lg:col-span-5 hairline-border rounded-2xl surface-card p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 className="font-heading text-lg font-semibold tracking-[-0.01em] text-ink">
-                Ingredients
-              </h2>
+              <div className="flex items-center gap-2.5">
+                <h2 className="font-heading text-lg font-semibold tracking-[-0.01em] text-ink">
+                  Ingredients
+                </h2>
+                {Object.values(checkedItems).some(Boolean) && (
+                  <button
+                    type="button"
+                    onClick={() => setCheckedItems({})}
+                    className="text-xs font-medium text-muted hover:text-ink underline underline-offset-2"
+                  >
+                    Uncheck all
+                  </button>
+                )}
+              </div>
               <p className="text-xs text-muted tabular-nums">
                 Base Servings: {recipe.servings}
                 {isScaled && ' • Scaled View'}
@@ -397,23 +468,23 @@ export function RecipeDetailView({
             </div>
 
             {/* Servings Stepper */}
-            <div className="inline-flex items-center hairline-border rounded-lg surface-subtle p-0.5">
+            <div className="inline-flex items-center hairline-border rounded-xl surface-subtle p-0.5 shrink-0">
               <button
                 type="button"
                 aria-label="Decrease servings"
                 onClick={() => setTargetServings((s) => Math.max(1, s - 1))}
-                className="w-8 h-8 flex items-center justify-center rounded-md text-ink hover:bg-[var(--bg-canvas)] transition-colors"
+                className="w-10 h-10 flex items-center justify-center rounded-lg text-ink hover:bg-[var(--bg-surface)] transition-colors"
               >
                 <Minus className="w-3.5 h-3.5" />
               </button>
-              <span className="px-3 text-sm font-semibold text-ink tabular-nums min-w-[4.5rem] text-center">
-                {targetServings} {targetServings === 1 ? 'serv' : 'servs'}
+              <span className="px-2.5 text-sm font-semibold text-ink tabular-nums whitespace-nowrap shrink-0 text-center">
+                {targetServings} {targetServings === 1 ? 'serving' : 'servings'}
               </span>
               <button
                 type="button"
                 aria-label="Increase servings"
                 onClick={() => setTargetServings((s) => s + 1)}
-                className="w-8 h-8 flex items-center justify-center rounded-md text-ink hover:bg-[var(--bg-canvas)] transition-colors"
+                className="w-10 h-10 flex items-center justify-center rounded-lg text-ink hover:bg-[var(--bg-surface)] transition-colors"
               >
                 <Plus className="w-3.5 h-3.5" />
               </button>
@@ -437,7 +508,7 @@ export function RecipeDetailView({
                 className="inline-flex items-center gap-1 text-xs font-medium text-ink hover:underline disabled:opacity-50"
               >
                 <Save className="w-3.5 h-3.5" />
-                {savingScale ? 'Saving...' : 'Save as new default'}
+                {savingScale ? 'Saving...' : 'Save as Base Servings'}
               </button>
             </div>
           )}
@@ -462,21 +533,22 @@ export function RecipeDetailView({
                             type="checkbox"
                             checked={checked}
                             onChange={() => handleToggleItem(key)}
-                            className="sr-only"
+                            className="peer sr-only"
                           />
                           <span
-                            className={`mt-0.5 w-5 h-5 rounded-[4px] shrink-0 flex items-center justify-center transition-colors ${
+                            className={`mt-0.5 w-5 h-5 rounded-[4px] shrink-0 flex items-center justify-center transition-colors peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-[var(--accent-primary)] ${
                               checked
                                 ? 'btn-primary'
-                                : 'surface-canvas border-[1.5px] border-[var(--border-hairline)]'
+                                : 'surface-card border-[1.5px] border-[var(--border-control)]'
                             }`}
                           >
-                            {checked && <Check className="w-3.5 h-3.5 stroke-[2.5]" />}
+                            {checked && <Check className="w-3.5 h-3.5 stroke-[2.5] animate-check-draw" />}
                           </span>
                           <span
-                            className={`text-[15px] leading-[22px] tabular-nums transition-colors ${
-                              checked ? 'line-through text-muted' : 'text-ink'
-                            }`}
+                            key={`${key}-${targetServings}`}
+                            className={`text-[15px] leading-[22px] rounded px-1 -mx-1 tabular-nums transition-opacity duration-200 ${
+                              checked ? 'line-through text-muted opacity-60' : 'text-ink'
+                            } ${isScaled && !checked ? 'animate-scale-flash' : ''}`}
                           >
                             {scaled.text}
                           </span>
@@ -492,7 +564,7 @@ export function RecipeDetailView({
 
         {/* Steps & Personal Notes Column */}
         <div className="lg:col-span-7 space-y-6">
-          <section className="hairline-border rounded-2xl surface-canvas p-5 space-y-4">
+          <section className="hairline-border rounded-2xl surface-card p-5 space-y-4">
             <h2 className="font-heading text-lg font-semibold tracking-[-0.01em] text-ink">
               Steps
             </h2>
@@ -507,13 +579,16 @@ export function RecipeDetailView({
                     </span>
                     <p className="text-[16px] leading-[26px] text-ink">
                       {segments.map((seg, sIdx) => {
+                        const nextSeg = segments[sIdx + 1];
+                        const nextText = nextSeg?.type === 'text' ? nextSeg.text : '';
+                        const tightRight = /^[.,;:!?]/.test(nextText);
                         if (seg.type === 'quantity') {
                           return (
                             <span
-                              key={sIdx}
-                              className={`inline-block px-1.5 py-0.5 mx-0.5 rounded text-[14px] font-medium tabular-nums ${
+                              key={`${sIdx}-${targetServings}`}
+                              className={`inline-block px-1.5 py-0.5 ml-0.5 ${tightRight ? 'mr-0' : 'mr-0.5'} rounded text-[14px] font-medium tabular-nums ${
                                 seg.isScaled
-                                  ? 'bg-emerald-50 text-emerald-800 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800/60'
+                                  ? 'qty-scaled animate-scale-flash'
                                   : 'surface-subtle hairline-border text-ink'
                               }`}
                             >
@@ -534,9 +609,9 @@ export function RecipeDetailView({
                                 )
                               }
                               title="Start named timer"
-                              className="inline-flex items-center gap-1 px-2 py-0.5 mx-0.5 rounded-full text-[13px] font-medium surface-subtle hairline-border text-ink hover:bg-[var(--bg-canvas)] transition-colors tabular-nums"
+                              className={`inline-flex items-center gap-1 min-h-[36px] sm:min-h-0 px-2.5 py-0.5 ml-0.5 ${tightRight ? 'mr-0' : 'mr-0.5'} rounded-full text-[13px] font-medium timer-pill tabular-nums`}
                             >
-                              <Timer className="w-3.5 h-3.5 text-muted" />
+                              <Timer className="w-3.5 h-3.5" />
                               {seg.label}
                             </button>
                           );
@@ -551,14 +626,14 @@ export function RecipeDetailView({
           </section>
 
           {/* Personal Notes */}
-          <section className="hairline-border rounded-2xl surface-canvas p-5 space-y-3">
+          <section className="hairline-border rounded-2xl surface-card p-5 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div>
                 <h2 className="font-heading text-lg font-semibold tracking-[-0.01em] text-ink">
                   Personal Notes
                 </h2>
                 <p className="text-xs text-muted">
-                  Preserved independently of serving scaling and AI re-analysis.
+                  Kept separate from serving changes and re-imports.
                 </p>
               </div>
               {notesDirty && (
@@ -579,10 +654,25 @@ export function RecipeDetailView({
               rows={3}
               disabled={mutationsDisabled}
               placeholder="Add your own tweaks, spice adjustments, or serving ideas..."
-              className="w-full p-3 rounded-lg surface-subtle hairline-border text-sm text-ink placeholder:text-muted focus:outline-none focus:border-[var(--ink-primary)] resize-y disabled:opacity-60"
+              className="w-full p-3 rounded-lg surface-subtle hairline-border text-sm text-ink placeholder:text-muted focus:border-[var(--accent-primary)] resize-y disabled:opacity-60"
             />
           </section>
         </div>
+      </div>
+
+      {/* Sticky Mobile Cook Mode Bar */}
+      <div
+        className="sm:hidden fixed inset-x-0 z-30 bg-[var(--bg-surface)]/95 backdrop-blur-md border-t border-[var(--border-hairline)] px-4 pt-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))]"
+        style={{ bottom: 'var(--timer-bar-height, 0px)' }}
+      >
+        <button
+          type="button"
+          onClick={() => onStartCookMode(targetServings, checkedItems)}
+          className="w-full h-11 rounded-xl btn-primary text-sm font-semibold inline-flex items-center justify-center gap-2 shadow-sm"
+        >
+          <Flame className="w-4 h-4" />
+          Start Cook Mode
+        </button>
       </div>
     </div>
   );

@@ -1,3 +1,4 @@
+import { unwrapStorageBackticks } from './scaler.ts';
 import type { IngredientGroup, Recipe, RecipeStatus, SourcePlatform } from './types.ts';
 
 const VALID_PLATFORMS = new Set<SourcePlatform>(['youtube', 'instagram', 'upload', 'paste']);
@@ -262,7 +263,7 @@ export function serializeRecipeMarkdown(recipe: Recipe): string {
   if (recipe.steps.length > 0) {
     lines.push('');
     recipe.steps.forEach((step, idx) => {
-      const trimmed = step.trim();
+      const trimmed = unwrapStorageBackticks(step.trim());
       if (trimmed) {
         lines.push(`${idx + 1}. ${trimmed}`);
       }

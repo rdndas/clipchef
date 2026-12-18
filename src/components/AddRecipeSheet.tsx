@@ -1,4 +1,4 @@
-import { ClipboardPaste, FilePlus2, Link2, Loader2, Sparkles, Upload, X } from 'lucide-react';
+import { ClipboardPaste, FilePlus2, Link2, Loader2, Upload, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { convertPastedRecipe } from '../domain/pasteImport.ts';
 import type { PasteConversionResult, VaultRecipeRecord } from '../domain/types.ts';
@@ -9,6 +9,7 @@ type AddTab = 'video' | 'paste' | 'manual';
 
 interface AddRecipeSheetProps {
   open: boolean;
+  mode?: 'drive' | 'demo' | null;
   recipes: VaultRecipeRecord[];
   language: string;
   isOffline: boolean;
@@ -28,6 +29,7 @@ interface AddRecipeSheetProps {
 
 export function AddRecipeSheet({
   open,
+  mode = null,
   recipes,
   language,
   isOffline,
@@ -49,6 +51,49 @@ export function AddRecipeSheet({
   const [videoUrl, setVideoUrl] = useState(initialVideoUrl);
   const [videoError, setVideoError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const previouslyFocused = document.activeElement as HTMLElement | null;
+    const dialogEl = dialogRef.current;
+    const focusTimer = window.setTimeout(() => {
+      const firstFocusable = dialogEl?.querySelector<HTMLElement>(
+        'input, textarea, button, [tabindex]:not([tabindex="-1"])'
+      );
+      firstFocusable?.focus();
+    }, 0);
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+        return;
+      }
+      if (e.key === 'Tab' && dialogEl) {
+        const focusables = Array.from(
+          dialogEl.querySelectorAll<HTMLElement>(
+            'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])'
+          )
+        );
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last?.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first?.focus();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.clearTimeout(focusTimer);
+      window.removeEventListener('keydown', onKeyDown);
+      previouslyFocused?.focus?.();
+    };
+  }, [open, onClose]);
 
   useEffect(() => {
     if (open && initialVideoUrl) {
@@ -128,7 +173,7 @@ export function AddRecipeSheet({
     e.target.value = '';
     if (!file) return;
     if (file.size > MAX_VIDEO_UPLOAD_BYTES) {
-      setVideoError('Video file exceeds the 30 MB upload limit for v1.');
+      setVideoError('Video file exceeds the 30 MB upload limit.');
       return;
     }
     setVideoError(null);
@@ -144,21 +189,22 @@ export function AddRecipeSheet({
 
   const tabs: Array<{ id: AddTab; label: string; icon: typeof Link2 }> = [
     { id: 'video', label: 'Link / Video', icon: Link2 },
-    { id: 'paste', label: 'Paste Text', icon: ClipboardPaste },
+    { id: 'paste', label: 'Paste Recipe', icon: ClipboardPaste },
     { id: 'manual', label: 'Manual', icon: FilePlus2 }
   ];
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/40 backdrop-blur-[2px] p-0 sm:p-4"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/40 backdrop-blur-[2px] p-0 sm:p-4 animate-fade-in"
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="add-recipe-title"
         onClick={(e) => e.stopPropagation()}
-        className="w-full sm:max-w-md max-h-[90vh] overflow-y-auto surface-canvas hairline-border rounded-t-2xl sm:rounded-2xl p-5 sm:p-6 space-y-5"
+        className="w-full sm:max-w-md max-h-[90vh] overflow-y-auto surface-card hairline-border rounded-t-2xl sm:rounded-2xl p-5 sm:p-6 space-y-5 animate-sheet-up sm:animate-modal-in"
       >
         <div className="flex items-center justify-between">
           <h2 id="add-recipe-title" className="font-heading text-lg font-semibold text-ink">
@@ -168,30 +214,39 @@ export function AddRecipeSheet({
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="p-1.5 rounded-lg text-muted hover:text-ink"
+            className="w-11 h-11 -mr-2 flex items-center justify-center rounded-xl text-muted hover:text-ink"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Grouped Type Selector */}
+        {/* Grouped Type Selector with Sliding Thumb */}
         <div
           role="tablist"
           aria-label="Recipe import type"
-          className="grid grid-cols-3 gap-1 p-1 rounded-xl surface-subtle hairline-border"
+          className="relative grid grid-cols-3 p-1 rounded-xl surface-subtle hairline-border"
         >
+          <span
+            aria-hidden="true"
+            className="absolute inset-y-1 left-1 w-[calc((100%-0.5rem)/3)] rounded-lg surface-card shadow-xs border border-[var(--border-hairline)] transition-transform duration-200 ease-out pointer-events-none"
+            style={{
+              transform: `translateX(${tabs.findIndex((t) => t.id === activeTab) * 100}%)`
+            }}
+          />
           {tabs.map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
             return (
               <button
                 key={tab.id}
+                id={`add-tab-${tab.id}`}
                 type="button"
                 role="tab"
                 aria-selected={active}
+                aria-controls={`add-panel-${tab.id}`}
                 onClick={() => setActiveTab(tab.id)}
-                className={`h-9 px-2 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors ${
-                  active ? 'btn-primary' : 'text-muted hover:text-ink'
+                className={`relative z-10 h-10 px-2 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors ${
+                  active ? 'text-ink font-semibold' : 'text-muted hover:text-ink'
                 }`}
               >
                 <Icon className="w-3.5 h-3.5 shrink-0" />
@@ -203,7 +258,12 @@ export function AddRecipeSheet({
 
         {/* Tab 1: Video Link or File */}
         {activeTab === 'video' && (
-          <div className="space-y-3.5">
+          <div
+            id="add-panel-video"
+            role="tabpanel"
+            aria-labelledby="add-tab-video"
+            className="space-y-3.5 min-h-[260px]"
+          >
             <p className="text-xs text-muted leading-relaxed">
               {isOffline
                 ? 'Connect to the internet to import a YouTube or Instagram recipe.'
@@ -220,7 +280,7 @@ export function AddRecipeSheet({
                   if (videoError) setVideoError(null);
                 }}
                 placeholder="Paste YouTube or Reel URL..."
-                className="w-full h-11 pl-9 pr-20 rounded-lg surface-subtle hairline-border text-sm text-ink placeholder:text-muted focus:outline-none focus:border-[var(--ink-primary)]"
+                className="w-full h-11 pl-9 pr-20 rounded-lg surface-subtle hairline-border text-sm text-ink placeholder:text-muted focus:border-[var(--accent-primary)]"
               />
               {!videoUrl && (
                 <button
@@ -250,7 +310,6 @@ export function AddRecipeSheet({
                   <p className="text-xs font-medium text-ink truncate">
                     Already in Vault: {videoDuplicate.recipe.title}
                   </p>
-                  <p className="text-[11px] text-muted">Duplicate link detected</p>
                 </div>
                 <button
                   type="button"
@@ -273,7 +332,7 @@ export function AddRecipeSheet({
                     onClick={() => setActiveTab('paste')}
                     className="underline font-medium text-ink"
                   >
-                    Paste Text
+                    Paste Recipe
                   </button>{' '}
                   tab for the caption.
                 </p>
@@ -284,7 +343,7 @@ export function AddRecipeSheet({
                   className="w-full h-10 px-3 rounded-lg btn-primary text-xs font-medium inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
                 >
                   <Upload className="w-3.5 h-3.5" />
-                  Upload Reel Video (.mp4 / .mov)
+                  Upload downloaded Reel
                 </button>
               </div>
             ) : (
@@ -295,7 +354,6 @@ export function AddRecipeSheet({
                   onClick={handleStartUrlImport}
                   className="w-full h-11 px-4 rounded-lg btn-primary text-sm font-medium inline-flex items-center justify-center gap-2 disabled:opacity-50"
                 >
-                  <Sparkles className="w-4 h-4" />
                   {detectedPlatform === 'youtube'
                     ? 'Import YouTube Recipe'
                     : detectedPlatform === 'instagram'
@@ -330,23 +388,25 @@ export function AddRecipeSheet({
               className="w-full min-h-10 py-2 px-4 rounded-lg btn-secondary text-xs font-medium inline-flex items-center justify-center gap-2 whitespace-nowrap disabled:opacity-50"
             >
               <Upload className="w-3.5 h-3.5 shrink-0" />
-              <span className="sm:hidden">Upload Video (up to 30 MB)</span>
-              <span className="hidden sm:inline">
-                Upload Video File (.mp4, .mov, .webm • up to 30 MB)
-              </span>
+              <span>Upload video (up to 30 MB)</span>
             </button>
           </div>
         )}
 
         {/* Tab 2: Paste Recipe Text */}
         {activeTab === 'paste' && (
-          <div className="space-y-3">
+          <div
+            id="add-panel-paste"
+            role="tabpanel"
+            aria-labelledby="add-tab-paste"
+            className="space-y-3 min-h-[260px]"
+          >
             <div className="flex items-center justify-between">
               <p className="text-xs text-muted">
                 Paste from a caption, blog, or message.
               </p>
               <span className="text-[11px] text-muted">
-                {isOffline ? 'Offline parser' : 'Auto-formats to .md'}
+                {isOffline ? 'Offline mode' : mode === 'demo' ? 'Saved locally (Demo)' : 'Saved to Drive'}
               </span>
             </div>
 
@@ -358,7 +418,7 @@ export function AddRecipeSheet({
               }}
               rows={5}
               placeholder="Paste ingredients and steps here..."
-              className="w-full p-3 rounded-lg surface-subtle hairline-border text-sm text-ink placeholder:text-muted focus:outline-none focus:border-[var(--ink-primary)] resize-y leading-relaxed"
+              className="w-full p-3 rounded-lg surface-subtle hairline-border text-sm text-ink placeholder:text-muted focus:border-[var(--accent-primary)] resize-y leading-relaxed"
             />
 
             <div className="relative">
@@ -368,7 +428,7 @@ export function AddRecipeSheet({
                 value={pasteSourceUrl}
                 onChange={(e) => setPasteSourceUrl(e.target.value)}
                 placeholder="Optional Source URL (e.g. post link)"
-                className="w-full h-10 pl-9 pr-3 rounded-lg surface-subtle hairline-border text-sm text-ink placeholder:text-muted focus:outline-none focus:border-[var(--ink-primary)]"
+                className="w-full h-10 pl-9 pr-3 rounded-lg surface-subtle hairline-border text-sm text-ink placeholder:text-muted focus:border-[var(--accent-primary)]"
               />
             </div>
 
@@ -378,7 +438,6 @@ export function AddRecipeSheet({
                   <p className="text-xs font-medium text-ink truncate">
                     Already in Vault: {pasteDuplicate.recipe.title}
                   </p>
-                  <p className="text-[11px] text-muted">Duplicate link detected</p>
                 </div>
                 <button
                   type="button"
@@ -406,7 +465,7 @@ export function AddRecipeSheet({
               {converting ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  Prepping recipe...
+                  Converting...
                 </>
               ) : (
                 <>
@@ -420,12 +479,17 @@ export function AddRecipeSheet({
 
         {/* Tab 3: Create Manually */}
         {activeTab === 'manual' && (
-          <div className="space-y-4">
+          <div
+            id="add-panel-manual"
+            role="tabpanel"
+            aria-labelledby="add-tab-manual"
+            className="space-y-4 min-h-[260px]"
+          >
             <div className="p-4 rounded-xl surface-subtle hairline-border space-y-1.5">
               <p className="text-sm font-medium text-ink">Start from a blank recipe</p>
               <p className="text-xs text-muted leading-relaxed">
-                Write a recipe from scratch in the structured editor—ingredients, steps, prep and
-                cook times, tags, and personal notes.
+                Write a recipe from scratch with ingredients, steps, prep and cook times, tags, and
+                personal notes.
               </p>
             </div>
 

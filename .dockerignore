@@ -1,0 +1,15 @@
+.env
+.env.*
+.git
+.gitignore
+.github
+.scratch
+node_modules
+dist
+dev-dist
+*.log
+.DS_Store
+docs
+scripts
+README.md
+CONTEXT.md

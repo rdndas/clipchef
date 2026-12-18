@@ -72,11 +72,11 @@ export function MultiTimerBar({
   return (
     <div
       ref={barRef}
-      className={`fixed inset-x-0 ${bottomClass} z-50 surface-canvas/95 backdrop-blur-md border-t border-[var(--border-hairline)]`}
+      className={`fixed inset-x-0 ${bottomClass} z-[60] bg-[var(--bg-surface)]/95 backdrop-blur-md border-t border-[var(--border-hairline)] animate-sheet-up pb-[max(0.625rem,env(safe-area-inset-bottom))]`}
       role="region"
       aria-label="Active timers"
     >
-      <div className="max-w-[960px] mx-auto px-4 py-2.5 space-y-2">
+      <div className="max-w-[960px] mx-auto px-4 pt-2.5 space-y-2">
         {addingCustom && (
           <CustomTimerForm
             variant="bar"
@@ -93,6 +93,7 @@ export function MultiTimerBar({
           {timers.map((timer) => {
             const isDone = timer.status === 'done';
             const isPaused = timer.status === 'paused';
+            const isUrgent = !isDone && !isPaused && timer.remainingSeconds <= 10;
             const isEditing = editingId === timer.id;
             const elapsedPct = isDone
               ? 100
@@ -108,18 +109,19 @@ export function MultiTimerBar({
                 key={timer.id}
                 className={`relative overflow-hidden w-full sm:w-auto flex items-center justify-between gap-3 px-3 py-2 rounded-xl border transition-colors ${
                   isDone
-                    ? 'bg-emerald-50/90 border-emerald-300 dark:bg-emerald-950/50 dark:border-emerald-700'
-                    : 'surface-subtle border-[var(--border-hairline)]'
+                    ? 'status-cooked animate-timer-done'
+                    : isUrgent
+                      ? 'surface-subtle border-[var(--saffron-border)]'
+                      : 'surface-subtle border-[var(--border-hairline)]'
                 }`}
               >
                 <div
                   aria-hidden="true"
-                  className={`absolute inset-y-0 left-0 transition-[width] duration-700 ease-linear pointer-events-none ${
-                    isDone
-                      ? 'bg-emerald-200/50 dark:bg-emerald-800/35'
-                      : 'bg-emerald-100/80 dark:bg-emerald-900/35'
-                  }`}
-                  style={{ width: `${elapsedPct}%` }}
+                  className="absolute inset-y-0 left-0 transition-[width,background-color] duration-400 ease-linear pointer-events-none"
+                  style={{
+                    width: `${elapsedPct}%`,
+                    backgroundColor: isUrgent ? 'var(--saffron-fill)' : 'var(--sage-fill)'
+                  }}
                 />
 
                 <div className="relative z-10 min-w-0 flex-1 sm:min-w-[110px] sm:max-w-[180px]">
@@ -138,7 +140,7 @@ export function MultiTimerBar({
                         }
                       }}
                       autoFocus
-                      className="w-full h-6 px-1.5 rounded surface-canvas hairline-border text-[11px] font-medium text-ink focus:outline-none"
+                      className="w-full h-6 px-1.5 rounded surface-canvas hairline-border text-[11px] font-medium text-ink"
                     />
                   ) : (
                     <button
@@ -156,12 +158,14 @@ export function MultiTimerBar({
 
                   <div className="flex items-center gap-1.5 mt-0.5">
                     <span
-                      className={`text-base font-bold tabular-nums leading-none ${
+                      className={`text-base font-bold tabular-nums leading-none transition-colors ${
                         isDone
-                          ? 'text-emerald-700 dark:text-emerald-300'
-                          : isPaused
-                            ? 'text-muted'
-                            : 'text-ink'
+                          ? 'text-[var(--sage-ink)]'
+                          : isUrgent
+                            ? 'text-[var(--saffron-ink)]'
+                            : isPaused
+                              ? 'text-muted'
+                              : 'text-ink'
                       }`}
                     >
                       {formatCountdown(timer.remainingSeconds)}
@@ -177,26 +181,26 @@ export function MultiTimerBar({
                   </div>
                 </div>
 
-                <div className="relative z-10 flex items-center gap-1 shrink-0">
+                <div className="relative z-10 flex items-center gap-1.5 shrink-0">
                   {!isDone && (
                     <>
                       <button
                         type="button"
                         onClick={() => onTogglePause(timer.id)}
                         aria-label={isPaused ? `Resume ${timer.name}` : `Pause ${timer.name}`}
-                        className="w-7 h-7 rounded-lg surface-canvas hairline-border flex items-center justify-center text-ink hover:bg-[var(--bg-subtle)]"
+                        className="w-11 h-11 rounded-lg surface-card border border-[var(--border-control)] flex items-center justify-center text-ink hover:bg-[var(--bg-subtle)]"
                       >
                         {isPaused ? (
-                          <Play className="w-3.5 h-3.5" />
+                          <Play className="w-4 h-4" />
                         ) : (
-                          <Pause className="w-3.5 h-3.5" />
+                          <Pause className="w-4 h-4" />
                         )}
                       </button>
                       <button
                         type="button"
                         onClick={() => onAddMinute(timer.id)}
                         aria-label={`Add 1 minute to ${timer.name}`}
-                        className="h-7 px-2 rounded-lg surface-canvas hairline-border text-[11px] font-medium text-ink hover:bg-[var(--bg-subtle)] tabular-nums"
+                        className="h-11 min-w-[44px] px-2.5 rounded-lg surface-card border border-[var(--border-control)] text-xs font-medium text-ink hover:bg-[var(--bg-subtle)] tabular-nums"
                       >
                         +1m
                       </button>
@@ -207,13 +211,13 @@ export function MultiTimerBar({
                     type="button"
                     onClick={() => onDismiss(timer.id)}
                     aria-label={isDone ? `Dismiss ${timer.name}` : `Cancel ${timer.name}`}
-                    className={`h-7 px-2 rounded-lg flex items-center justify-center text-xs font-medium ${
+                    className={`h-11 min-w-[44px] px-2.5 rounded-lg flex items-center justify-center text-xs font-medium ${
                       isDone
                         ? 'bg-emerald-600 text-white hover:bg-emerald-700'
                         : 'text-muted hover:text-ink hover:bg-[var(--bg-canvas)]'
                     }`}
                   >
-                    {isDone ? <Check className="w-3.5 h-3.5" /> : <X className="w-3.5 h-3.5" />}
+                    {isDone ? <Check className="w-4 h-4" /> : <X className="w-4 h-4" />}
                   </button>
                 </div>
               </div>

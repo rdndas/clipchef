@@ -1,4 +1,4 @@
-import { hasLeadingQuantity } from './scaler.ts';
+import { hasLeadingQuantity, isStorageDurationSpan } from './scaler.ts';
 import type {
   IngredientGroup,
   PasteConversionResult,
@@ -68,7 +68,10 @@ const INLINE_SPAN_RE =
 
 function wrapInlineStepSpans(step: string): string {
   return step.replace(INLINE_SPAN_RE, (full, existingCode: string | undefined, matchSpan: string | undefined) => {
-    if (existingCode) return existingCode;
+    if (existingCode) {
+      const inner = existingCode.slice(1, -1).trim();
+      return inner && isStorageDurationSpan(inner) ? inner : existingCode;
+    }
     if (matchSpan) return `\`${matchSpan.trim()}\``;
     return full;
   });

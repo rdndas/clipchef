@@ -42,7 +42,7 @@ created_at: 2026-12-16T01:00:00Z
 
 ## Personal Notes
 
-Extra squeeze of lemon right before serving makes it pop.
+A squeeze of lemon right before serving cuts through the garlic butter.
 `
   },
   {
@@ -50,7 +50,7 @@ Extra squeeze of lemon right before serving makes it pop.
     fileName: 'crispy-chili-oil-ramen.md',
     markdown: `---
 title: Crispy Chili Oil Ramen
-source_url: https://www.youtube.com/watch?v=dQw4w9WgXcQ
+source_url: 
 source_platform: youtube
 servings: 2
 prep_time_min: 5

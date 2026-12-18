@@ -64,7 +64,7 @@ export async function importFromVideoFile(opts: {
 }): Promise<VideoImportResult> {
   if (opts.file.size > MAX_VIDEO_UPLOAD_BYTES) {
     throw new VideoImportError(
-      'Video file exceeds the 30 MB upload limit for v1.',
+      'This video is over 30 MB. Try a shorter clip.',
       'FILE_TOO_LARGE',
       413
     );

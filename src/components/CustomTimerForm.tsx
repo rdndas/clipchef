@@ -43,14 +43,23 @@ export function CustomTimerForm({
   };
 
   return (
-    <form onSubmit={handleSubmit} className={`flex flex-wrap items-center gap-2 ${className}`}>
+    <form
+      onSubmit={handleSubmit}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') {
+          e.stopPropagation();
+          onCancel();
+        }
+      }}
+      className={`flex flex-wrap items-center gap-2 ${className}`}
+    >
       <input
         type="text"
         value={name}
         onChange={(e) => setName(e.target.value)}
         placeholder="Timer name (e.g. Boil pasta)"
         autoFocus
-        className={`w-full sm:w-auto sm:flex-1 sm:min-w-[150px] ${controlHeight} px-3 rounded-lg ${inputSurface} hairline-border text-xs text-ink placeholder:text-muted focus:outline-none focus:border-[var(--ink-primary)]`}
+        className={`w-full sm:w-auto sm:flex-1 sm:min-w-[150px] ${controlHeight} px-3 rounded-lg ${inputSurface} hairline-border text-xs text-ink placeholder:text-muted focus:border-[var(--accent-primary)]`}
       />
       <div className="flex items-center gap-1.5">
         <input
@@ -61,7 +70,7 @@ export function CustomTimerForm({
           value={minutes}
           onChange={(e) => setMinutes(e.target.value)}
           aria-label="Minutes"
-          className={`w-14 ${controlHeight} px-2 rounded-lg ${inputSurface} hairline-border text-xs text-ink tabular-nums focus:outline-none focus:border-[var(--ink-primary)]`}
+          className={`w-14 ${controlHeight} px-2 rounded-lg ${inputSurface} hairline-border text-xs text-ink tabular-nums focus:border-[var(--accent-primary)]`}
         />
         <span className="text-xs text-muted">min</span>
       </div>
@@ -74,7 +83,7 @@ export function CustomTimerForm({
           value={seconds}
           onChange={(e) => setSeconds(e.target.value)}
           aria-label="Seconds"
-          className={`w-14 ${controlHeight} px-2 rounded-lg ${inputSurface} hairline-border text-xs text-ink tabular-nums focus:outline-none focus:border-[var(--ink-primary)]`}
+          className={`w-14 ${controlHeight} px-2 rounded-lg ${inputSurface} hairline-border text-xs text-ink tabular-nums focus:border-[var(--accent-primary)]`}
         />
         <span className="text-xs text-muted">sec</span>
       </div>

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import { GoogleGenAI } from '@google/genai';
 import { Hono } from 'hono';
+import { requireImportAuth } from './auth.js';
 import {
   type SourcePlatform,
   type GeminiParsedRecipe,
@@ -22,6 +23,7 @@ import {
   fetchInstagramViaApify,
   isApifyConfigured
 } from './instagram.js';
+import { createRateLimiter, isSafeHttpUrl } from './security.js';
 import {
   assessDescriptionCompleteness,
   canonicalizeYouTubeUrl,
@@ -38,6 +40,15 @@ const SUPPORTED_VIDEO_MIME: Record<string, string> = {
   '.mpeg': 'video/mpeg',
   '.mpg': 'video/mpg',
   '.3gp': 'video/3gpp'
+};
+
+const MIME_TO_EXT: Record<string, string> = {
+  'video/mp4': '.mp4',
+  'video/quicktime': '.mov',
+  'video/webm': '.webm',
+  'video/mpeg': '.mpeg',
+  'video/mpg': '.mpg',
+  'video/3gpp': '.3gp'
 };
 
 function resolveVideoMimeType(file: File): string | null {
@@ -62,7 +73,7 @@ function detectUrlPlatform(rawUrl: string): 'youtube' | 'instagram' | 'other' {
 
 function normalizeUploadedSourceUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim();
-  if (!trimmed) return '';
+  if (!trimmed || !isSafeHttpUrl(trimmed)) return '';
   try {
     const parsed = new URL(trimmed);
     const host = parsed.hostname.replace(/^www\./, '').toLowerCase();
@@ -76,7 +87,7 @@ function normalizeUploadedSourceUrl(rawUrl: string): string {
     parsed.hash = '';
     return parsed.toString();
   } catch {
-    return trimmed;
+    return '';
   }
 }
 
@@ -255,7 +266,9 @@ async function tryInstagramCaptionExtraction(opts: {
 
 export const importVideoRoutes = new Hono();
 
-importVideoRoutes.get('/status', (c) => {
+const videoRateLimit = createRateLimiter({ windowMs: 15 * 60_000, maxRequests: 30 });
+
+importVideoRoutes.get('/status', requireImportAuth, (c) => {
   return c.json({
     geminiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
     youtubeApiConfigured: Boolean(process.env.YOUTUBE_API_KEY?.trim()),
@@ -265,7 +278,7 @@ importVideoRoutes.get('/status', (c) => {
   });
 });
 
-importVideoRoutes.post('/url', async (c) => {
+importVideoRoutes.post('/url', requireImportAuth, videoRateLimit, async (c) => {
   let body: { url?: unknown; language?: unknown; forceVideo?: unknown };
   try {
     body = await c.req.json();
@@ -289,7 +302,7 @@ importVideoRoutes.post('/url', async (c) => {
         {
           code: 'INSTAGRAM_UPLOAD_REQUIRED',
           error:
-            'Instagram blocks automated video fetching. Download the Reel and upload the video file below, or paste the caption in Paste Recipe.'
+            'Instagram blocks direct downloads. Save the Reel to your device and upload it, or paste the caption text.'
         },
         422
       );
@@ -313,7 +326,7 @@ importVideoRoutes.post('/url', async (c) => {
         {
           code: 'INSTAGRAM_UPLOAD_REQUIRED',
           error:
-            'Could not fetch this Instagram post automatically (it may be private or temporarily blocked). Upload the video file below or paste the caption in Paste Recipe.'
+            'Could not load this Instagram post (it may be private or blocked). Upload the video file or paste the caption text.'
         },
         422
       );
@@ -404,7 +417,7 @@ importVideoRoutes.post('/url', async (c) => {
       {
         code: 'INSTAGRAM_UPLOAD_REQUIRED',
         error:
-          'Could not extract a recipe from this Instagram link automatically. Upload the video file below or paste the caption in Paste Recipe.'
+          'Could not import this Instagram link. Upload the video file or paste the caption text.'
       },
       422
     );
@@ -445,7 +458,7 @@ importVideoRoutes.post('/url', async (c) => {
         {
           code: 'VIDEO_UNAVAILABLE',
           error:
-            'This YouTube video appears private, deleted, or unavailable. Try uploading the video file directly.'
+            'This YouTube video is private, deleted, or unavailable. Try uploading the video file instead.'
         },
         422
       );
@@ -572,7 +585,7 @@ importVideoRoutes.post('/url', async (c) => {
   }
 });
 
-importVideoRoutes.post('/video', async (c) => {
+importVideoRoutes.post('/video', requireImportAuth, videoRateLimit, async (c) => {
   const apiKey = resolveGeminiApiKey(c.req.header('x-gemini-api-key'));
   if (!apiKey) {
     return c.json(
@@ -636,7 +649,7 @@ importVideoRoutes.post('/video', async (c) => {
       ? ('instagram' as const)
       : ('upload' as const);
 
-  const ext = extname(file.name || '').toLowerCase() || '.mp4';
+  const ext = MIME_TO_EXT[mimeType] ?? '.mp4';
   const tmpPath = join(tmpdir(), `clipchef-upload-${randomUUID()}${ext}`);
   const ai = new GoogleGenAI({ apiKey });
 

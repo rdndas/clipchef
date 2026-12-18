@@ -1,8 +1,9 @@
-import { randomBytes } from 'node:crypto';
-import type { Context } from 'hono';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import type { Context, MiddlewareHandler } from 'hono';
 import { Hono } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
-import { decryptSession, encryptSession, hashToken } from './crypto.js';
+import { decryptSession, encryptSession, hashToken, type SessionPayload } from './crypto.js';
+import { isCookieSecretStrong } from './security.js';
 
 const SESSION_COOKIE = 'clipchef_session';
 const STATE_COOKIE = 'clipchef_oauth_state';
@@ -10,12 +11,30 @@ const DRIVE_FILE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 
 const accessTokenCache = new Map<string, { accessToken: string; expiresAt: number }>();
 
+function getAllowedEmails(): Set<string> {
+  const raw = process.env.ALLOWED_EMAILS?.trim() ?? '';
+  if (!raw) return new Set();
+  return new Set(
+    raw
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean)
+  );
+}
+
+export function isEmailAllowed(email?: string | null): boolean {
+  const allowed = getAllowedEmails();
+  if (allowed.size === 0) return true;
+  if (!email) return false;
+  return allowed.has(email.trim().toLowerCase());
+}
+
 function getEnvConfig(c?: Context) {
   const clientId = process.env.GOOGLE_CLIENT_ID?.trim() ?? '';
   const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim() ?? '';
   const cookieSecret = process.env.COOKIE_SECRET?.trim() ?? '';
   let redirectUri = process.env.GOOGLE_REDIRECT_URI?.trim() ?? '';
-  if (!redirectUri && c) {
+  if (!redirectUri && c && process.env.NODE_ENV !== 'production') {
     const url = new URL(c.req.url);
     redirectUri = `${url.origin}/api/auth/callback`;
   }
@@ -23,8 +42,12 @@ function getEnvConfig(c?: Context) {
 }
 
 export function isOAuthConfigured(): boolean {
-  const { clientId, clientSecret, cookieSecret } = getEnvConfig();
-  return Boolean(clientId && clientSecret && cookieSecret);
+  const { clientId, clientSecret, cookieSecret, redirectUri } = getEnvConfig();
+  if (!clientId || !clientSecret || !cookieSecret) return false;
+  if (process.env.NODE_ENV === 'production') {
+    return isCookieSecretStrong(cookieSecret) && Boolean(redirectUri);
+  }
+  return true;
 }
 
 function isSecureCookie(c: Context): boolean {
@@ -32,14 +55,56 @@ function isSecureCookie(c: Context): boolean {
   return process.env.NODE_ENV === 'production' && proto === 'https';
 }
 
-export async function getDriveAccessToken(c: Context): Promise<string | null> {
-  const { clientId, clientSecret, cookieSecret } = getEnvConfig(c);
-  if (!clientId || !clientSecret || !cookieSecret) return null;
-
+export function getAuthenticatedSession(c: Context): SessionPayload | null {
+  if (!isOAuthConfigured()) return null;
+  const { cookieSecret } = getEnvConfig(c);
   const sessionCookie = getCookie(c, SESSION_COOKIE);
   if (!sessionCookie) return null;
-
   const session = decryptSession(sessionCookie, cookieSecret);
+  if (!session || !isEmailAllowed(session.email)) return null;
+  return session;
+}
+
+function setCachedAccessToken(cacheKey: string, accessToken: string, expiresIn?: number): void {
+  const now = Date.now();
+  if (accessTokenCache.size >= 500) {
+    for (const [k, v] of accessTokenCache.entries()) {
+      if (v.expiresAt <= now) {
+        accessTokenCache.delete(k);
+      }
+    }
+    if (accessTokenCache.size >= 500) {
+      accessTokenCache.clear();
+    }
+  }
+  accessTokenCache.set(cacheKey, {
+    accessToken,
+    expiresAt: now + (expiresIn ?? 3600) * 1000
+  });
+}
+
+export const requireImportAuth: MiddlewareHandler = async (c, next) => {
+  if (process.env.NODE_ENV === 'production' || isOAuthConfigured()) {
+    const session = getAuthenticatedSession(c);
+    if (!session) {
+      return c.json(
+        {
+          code: 'UNAUTHORIZED',
+          error: 'Sign in with an authorized Google account to use recipe import.'
+        },
+        401
+      );
+    }
+    c.set('authEmail', session.email);
+  }
+  await next();
+};
+
+export async function getDriveAccessToken(c: Context): Promise<string | null> {
+  const { clientId, clientSecret } = getEnvConfig(c);
+  if (!clientId || !clientSecret) return null;
+
+  const session = getAuthenticatedSession(c);
   if (!session) return null;
 
   const cacheKey = hashToken(session.refreshToken);
@@ -67,10 +132,7 @@ export async function getDriveAccessToken(c: Context): Promise<string | null> {
   const data = (await res.json()) as { access_token?: string; expires_in?: number };
   if (!data.access_token) return null;
 
-  accessTokenCache.set(cacheKey, {
-    accessToken: data.access_token,
-    expiresAt: Date.now() + (data.expires_in ?? 3600) * 1000
-  });
+  setCachedAccessToken(cacheKey, data.access_token, data.expires_in);
 
   return data.access_token;
 }
@@ -83,9 +145,7 @@ authRoutes.get('/status', (c) => {
     return c.json({ configured: false, authenticated: false, user: null });
   }
 
-  const { cookieSecret } = getEnvConfig(c);
-  const sessionCookie = getCookie(c, SESSION_COOKIE);
-  const session = sessionCookie ? decryptSession(sessionCookie, cookieSecret) : null;
+  const session = getAuthenticatedSession(c);
 
   if (!session) {
     return c.json({ configured: true, authenticated: false, user: null });
@@ -148,7 +208,13 @@ authRoutes.get('/callback', async (c) => {
   const expectedState = getCookie(c, STATE_COOKIE);
   deleteCookie(c, STATE_COOKIE, { path: '/' });
 
-  if (!code || !state || !expectedState || state !== expectedState) {
+  const stateBuf = state ? Buffer.from(state, 'utf8') : null;
+  const expectedBuf = expectedState ? Buffer.from(expectedState, 'utf8') : null;
+  const statesMatch =
+    Boolean(stateBuf && expectedBuf && stateBuf.length === expectedBuf.length) &&
+    timingSafeEqual(stateBuf!, expectedBuf!);
+
+  if (!code || !statesMatch) {
     return c.redirect('/?authError=invalid_state');
   }
 
@@ -185,6 +251,10 @@ authRoutes.get('/callback', async (c) => {
     ? ((await userRes.json()) as { email?: string; name?: string; picture?: string })
     : {};
 
+  if (!isEmailAllowed(profile.email)) {
+    return c.redirect('/?authError=not_allowed');
+  }
+
   const encrypted = encryptSession(
     {
       refreshToken: tokens.refresh_token,
@@ -195,10 +265,7 @@ authRoutes.get('/callback', async (c) => {
     cookieSecret
   );
 
-  accessTokenCache.set(hashToken(tokens.refresh_token), {
-    accessToken: tokens.access_token,
-    expiresAt: Date.now() + (tokens.expires_in ?? 3600) * 1000
-  });
+  setCachedAccessToken(hashToken(tokens.refresh_token), tokens.access_token, tokens.expires_in);
 
   setCookie(c, SESSION_COOKIE, encrypted, {
     httpOnly: true,
@@ -212,6 +279,19 @@ authRoutes.get('/callback', async (c) => {
 });
 
 authRoutes.post('/logout', (c) => {
-  deleteCookie(c, SESSION_COOKIE, { path: '/' });
+  const { cookieSecret } = getEnvConfig(c);
+  const sessionCookie = getCookie(c, SESSION_COOKIE);
+  if (sessionCookie && cookieSecret) {
+    const session = decryptSession(sessionCookie, cookieSecret);
+    if (session?.refreshToken) {
+      accessTokenCache.delete(hashToken(session.refreshToken));
+    }
+  }
+  deleteCookie(c, SESSION_COOKIE, {
+    path: '/',
+    secure: isSecureCookie(c),
+    httpOnly: true,
+    sameSite: 'Lax'
+  });
   return c.json({ ok: true });
 });
